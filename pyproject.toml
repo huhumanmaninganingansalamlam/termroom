@@ -17,7 +17,9 @@ dependencies = [
   "cryptography>=43,<51",
   "fastapi>=0.115,<1",
   "jinja2>=3.1,<4",
-  "paramiko>=3.5,<5",
+  # 5.0.1 contains the SHA-1 removal and AgentKey fixes. Hold below 5.1
+  # until its optional ML-KEM import path is proven safe in FIPS environments.
+  "paramiko>=5.0.1,<5.1",
   "python-multipart>=0.0.20,<1",
   "uvicorn[standard]>=0.34,<1",
   "websockets>=15,<18",
