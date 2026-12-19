@@ -4,11 +4,16 @@ on:
   push:
     tags:
       - "v*"
-    branches:
-      - main
-    paths:
-      - ".github/workflows/release.yml"
   workflow_dispatch:
+    inputs:
+      build_run:
+        description: Successful tag build run ID
+        required: true
+        type: string
+      signature:
+        description: OpenBao signature of the reviewed release manifest
+        required: true
+        type: string
 
 permissions:
   contents: read
@@ -16,7 +21,7 @@ permissions:
 jobs:
   test:
     name: Test release candidate
-    if: startsWith(github.ref, 'refs/tags/')
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
     uses: ./.github/workflows/ci.yml
 
   build:
@@ -76,9 +81,43 @@ jobs:
           if-no-files-found: error
           overwrite: true
 
+  verify:
+    name: Verify reviewed release packages
+    if: github.event_name == 'workflow_dispatch' && startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      artifact: ${{ steps.approved.outputs.artifact-id }}
+    steps:
+      - name: Check out the requested commit
+        uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - name: Verify OpenBao approval against the repository pin
+        env:
+          TERMROOM_RELEASE_PUBLIC_KEY: ${{ vars.TERMROOM_RELEASE_PUBLIC_KEY }}
+          TERMROOM_RELEASE_SIGNATURE: ${{ inputs.signature }}
+          GH_TOKEN: ${{ github.token }}
+          BUILD_RUN: ${{ inputs.build_run }}
+        run: |
+          python -m pip install 'cryptography==50.0.0'
+          python scripts/release_signing.py verify --run "$BUILD_RUN"
+      - name: Store only the verified files
+        id: approved
+        uses: actions/upload-artifact@v5
+        with:
+          name: approved-release-${{ github.run_attempt }}
+          path: release-review/
+          if-no-files-found: error
+
   publish:
     name: Publish to PyPI
-    needs: build
+    needs: verify
     runs-on: ubuntu-latest
 
     environment:
@@ -89,20 +128,22 @@ jobs:
       id-token: write
 
     steps:
-      - name: Download distribution packages
+      - name: Download verified distributions
         uses: actions/download-artifact@v6
         with:
-          name: python-package-distributions
-          path: dist/
+          artifact-ids: ${{ needs.verify.outputs.artifact }}
+          merge-multiple: true
+          path: release-review/
 
       - name: Publish distribution to PyPI
         uses: pypa/gh-action-pypi-publish@release/v1
         with:
+          packages-dir: release-review/dist/
           skip-existing: true
 
   container:
     name: Publish container to GHCR
-    needs: publish
+    needs: [verify, publish]
     runs-on: ubuntu-latest
 
     permissions:
@@ -124,15 +165,30 @@ jobs:
         shell: bash
         run: echo "version=${GITHUB_REF_NAME#v}" >> "$GITHUB_OUTPUT"
 
-      - name: Wait for the PyPI release to become available
+      - uses: actions/download-artifact@v6
+        with:
+          artifact-ids: ${{ needs.verify.outputs.artifact }}
+          merge-multiple: true
+          path: ${{ runner.temp }}/verified
+
+      - name: Wait for matching PyPI distributions
         shell: bash
         env:
           VERSION: ${{ steps.version.outputs.version }}
         run: |
           for attempt in $(seq 1 60); do
             if curl --fail --silent --show-error \
-              "https://pypi.org/pypi/termroom/${VERSION}/json" >/dev/null; then
-              exit 0
+              "https://pypi.org/pypi/termroom/${VERSION}/json" > "$RUNNER_TEMP/pypi.json"; then
+              if python3 - <<'PY'
+          import json, os, pathlib
+          temp = pathlib.Path(os.environ["RUNNER_TEMP"])
+          approved = json.loads((temp / "verified/approval/termroom-release.json").read_bytes())
+          files = json.loads((temp / "pypi.json").read_bytes())["urls"]
+          actual = {f["filename"]: f["digests"]["sha256"] for f in files if not f["yanked"]}
+          if actual != approved["sha256"]:
+              raise SystemExit("PyPI does not yet match the signed manifest")
+          PY
+              then exit 0; fi
             fi
             echo "Waiting for termroom ${VERSION} on PyPI (${attempt}/60)..."
             sleep 5
@@ -194,8 +250,7 @@ jobs:
 
   github-release:
     name: Publish GitHub Release notes
-    needs: container
-    if: always() && ((startsWith(github.ref, 'refs/tags/') && needs.container.result == 'success') || github.ref == 'refs/heads/main')
+    needs: [verify, container]
     runs-on: ubuntu-latest
 
     permissions:
@@ -207,24 +262,23 @@ jobs:
         with:
           persist-credentials: false
 
+      - uses: actions/download-artifact@v6
+        with:
+          artifact-ids: ${{ needs.verify.outputs.artifact }}
+          merge-multiple: true
+          path: ${{ runner.temp }}/verified
+
       - name: Prepare notes from the immutable release tag
         shell: bash
         run: |
-          version=$(python -c 'import tomllib; print(tomllib.load(open("pyproject.toml", "rb"))["project"]["version"])')
-          tag="v${version}"
-          if [[ "$GITHUB_REF_TYPE" == tag && "$GITHUB_REF_NAME" != "$tag" ]]; then
-            echo "Release tag must match package version" >&2
-            exit 1
-          fi
-          git fetch --depth=1 origin "refs/tags/${tag}:refs/tags/${tag}"
-          export RELEASE_TAG="$tag"
-          python - <<'PY'
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          export RELEASE_TAG="$GITHUB_REF_NAME"
+          python3 - <<'PY'
           import os
-          import subprocess
           from pathlib import Path
 
           tag = os.environ["RELEASE_TAG"]
-          changelog = subprocess.check_output(["git", "show", f"{tag}:CHANGELOG.md"], text=True)
+          changelog = Path("CHANGELOG.md").read_text()
           section = changelog.split(f"## [{tag[1:]}] - ", 1)[1].split("\n", 1)[1]
           notes = section.split("\n## [", 1)[0].strip() + "\n"
           Path(os.environ["RUNNER_TEMP"], "release-notes.md").write_text(notes)
@@ -238,6 +292,8 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           if ! gh release create "$RELEASE_TAG" --verify-tag \
+            "$RUNNER_TEMP/verified/approval/termroom-release.json" \
+            "$RUNNER_TEMP/verified/approval/termroom-release.sig" \
             --title "Termroom ${RELEASE_VERSION}" \
             --notes-file "${RUNNER_TEMP}/release-notes.md" \
             >"${RUNNER_TEMP}/release-url.txt" 2>"${RUNNER_TEMP}/release-error.txt"; then
