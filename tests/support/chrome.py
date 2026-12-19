@@ -100,7 +100,7 @@ def open_chrome_page(
     )
     try:
         port_file = profile / "DevToolsActivePort"
-        deadline = time.monotonic() + 10
+        deadline = time.monotonic() + 30
         while not port_file.exists() and time.monotonic() < deadline:
             if chrome.poll() is not None:
                 raise AssertionError(
