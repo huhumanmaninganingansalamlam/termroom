@@ -41,9 +41,33 @@
       <span class="terminal-status-dot" aria-hidden="true"></span>
       <span class="terminal-status-label">{{ t('terminal.connecting') }}</span>
     </span>
-    <button id="terminal-reconnect" class="terminal-tool-button" type="button" hidden>{{ t('terminal.reconnect') }}</button>
-    <a id="terminal-sign-in" class="terminal-tool-button" href="/login" hidden>{{ t('login.submit') }}</a>
-    <a id="terminal-open-workspace" class="terminal-tool-button" href="/w/{{ workspace.id }}/terminal" hidden>{{ t('home.open_workspace') }}</a>
+    <button id="terminal-reconnect"
+            class="terminal-tool-button"
+            type="button"
+            aria-label="{{ t('terminal.reconnect') }}"
+            title="{{ t('terminal.reconnect') }}"
+            hidden>
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12a8 8 0 1 0 2.3-5.7M4 5v7h7"/></svg>
+      <span class="terminal-tool-label">{{ t('terminal.reconnect') }}</span>
+    </button>
+    <a id="terminal-sign-in"
+       class="terminal-tool-button"
+       href="/login"
+       aria-label="{{ t('login.submit') }}"
+       title="{{ t('login.submit') }}"
+       hidden>
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 5H5v14h5M14 8l4 4-4 4M8 12h10"/></svg>
+      <span class="terminal-tool-label">{{ t('login.submit') }}</span>
+    </a>
+    <a id="terminal-open-workspace"
+       class="terminal-tool-button"
+       href="/w/{{ workspace.id }}/terminal"
+       aria-label="{{ t('home.open_workspace') }}"
+       title="{{ t('home.open_workspace') }}"
+       hidden>
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h6l2 2h8v10H4z"/></svg>
+      <span class="terminal-tool-label">{{ t('home.open_workspace') }}</span>
+    </a>
     <a class="terminal-tool-button terminal-output-action"
        href="/w/{{ workspace.id }}/terminal/{{ terminal.id }}/scrollback"
        data-terminal-output-link
@@ -63,6 +87,39 @@
       <span class="terminal-tool-label">{{ t('terminal.copy_mode_on') }}</span>
       <span class="terminal-copy-mobile-label">{{ t('terminal.copy_mode_short') }}</span>
     </button>
+    <button id="terminal-find"
+            class="terminal-tool-button terminal-find-button"
+            type="button"
+            aria-pressed="false"
+            aria-controls="terminal-find-bar"
+            aria-label="{{ t('terminal.find') }}"
+            title="{{ t('terminal.find') }}">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10" cy="10" r="6"/><path d="m14.6 14.6 5 5"/></svg>
+      <span class="terminal-tool-label">{{ t('terminal.find') }}</span>
+    </button>
+    {% if not server_terminal %}
+    <button id="terminal-upload"
+            class="terminal-tool-button terminal-upload-button"
+            type="button"
+            aria-label="{{ t('terminal.upload') }}"
+            title="{{ t('terminal.upload') }}">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 16V5M8 9l4-4 4 4M5 19h14"/></svg>
+      <span class="terminal-tool-label">{{ t('terminal.upload') }}</span>
+    </button>
+    <input id="terminal-upload-input" type="file" multiple hidden>
+    {% endif %}
+    <div id="terminal-find-bar" class="terminal-find-bar" hidden>
+      <input id="terminal-find-input" type="text" autocomplete="off" spellcheck="false"
+             aria-label="{{ t('terminal.find') }}"
+             placeholder="{{ t('terminal.find_placeholder') }}">
+      <span id="terminal-find-count" class="terminal-find-count" role="status" aria-live="polite"></span>
+      <button id="terminal-find-prev" type="button" class="terminal-find-step"
+              aria-label="{{ t('terminal.find_prev') }}" title="{{ t('terminal.find_prev') }}">‹</button>
+      <button id="terminal-find-next" type="button" class="terminal-find-step"
+              aria-label="{{ t('terminal.find_next') }}" title="{{ t('terminal.find_next') }}">›</button>
+      <button id="terminal-find-close" type="button" class="terminal-find-step"
+              aria-label="{{ t('terminal.find_close') }}" title="{{ t('terminal.find_close') }}">×</button>
+    </div>
     <div class="new-terminal-menu terminal-manage-menu" data-popover>
       <button class="terminal-tool-button"
               type="button"
@@ -149,6 +206,52 @@
 </p>
 <span id="command-delivery-help" class="sr-only">{{ t('terminal.command_delivery_help') }}</span>
 <p id="terminal-input-error" class="terminal-input-error" role="alert" hidden></p>
+{% if not server_terminal %}
+<dialog id="terminal-upload-dialog"
+        class="upload-confirm-dialog terminal-upload-dialog"
+        data-terminal-upload-dialog
+        data-check-url="/w/{{ workspace.id }}/files/upload-check"
+        data-stream-url="/w/{{ workspace.id }}/files/upload-stream"
+        data-max-upload-bytes="{{ max_upload_bytes }}"
+        data-csrf="{{ csrf_token }}"
+        aria-labelledby="terminal-upload-title">
+  <div class="upload-conflict-copy terminal-upload-body">
+    <p class="terminal-upload-headline">
+      <strong id="terminal-upload-title">{{ t('terminal.upload') }}</strong>
+      <small data-terminal-upload-status role="status" aria-live="polite"></small>
+    </p>
+    <p class="terminal-upload-dest">
+      <label for="terminal-upload-dest-select">{{ t('terminal.upload_dest') }}</label>
+      <button type="button"
+              data-terminal-upload-up
+              aria-label="{{ t('terminal.upload_up') }}"
+              title="{{ t('terminal.upload_up') }}">↑</button>
+      <select id="terminal-upload-dest-select"
+              data-terminal-upload-dest
+              aria-label="{{ t('terminal.upload_pick') }}"></select>
+      <output data-terminal-upload-path></output>
+    </p>
+    <ul class="terminal-upload-names" data-terminal-upload-names></ul>
+    <div class="upload-conflict-list" data-terminal-upload-conflicts hidden></div>
+    <div class="upload-progress-panel" data-terminal-upload-progress hidden>
+      <progress data-terminal-upload-bar max="100" value="0"></progress>
+      <button type="button"
+              class="secondary-button"
+              data-terminal-upload-cancel
+              hidden>{{ t('files.upload_cancel') }}</button>
+    </div>
+    <ul class="terminal-upload-results" data-terminal-upload-results></ul>
+  </div>
+  <div class="dialog-actions">
+    <button type="button"
+            class="secondary-button"
+            data-terminal-upload-close>{{ t('common.close') }}</button>
+    <button type="button"
+            class="primary-button"
+            data-terminal-upload-confirm>{{ t('files.upload') }}</button>
+  </div>
+</dialog>
+{% endif %}
 {% if file_run %}
 <aside class="file-run-bar file-run-terminal-bar {{ file_run.display_state }}"
        data-file-run
@@ -196,12 +299,12 @@
   </span>
 </aside>
 {% endif %}
-<div id="terminal-copy-controls" class="terminal-copy-controls" hidden>
-  <span id="terminal-copy-hint">{{ t('terminal.copy_hint') }}</span>
-  <button id="terminal-copy-selection" type="button" disabled>{{ t('terminal.copy_selection') }}</button>
-  <button id="terminal-copy-visible" type="button" disabled>{{ t('terminal.copy_visible') }}</button>
-  <span id="terminal-copy-status" role="status" aria-live="polite"></span>
-</div>
+<button id="terminal-skip-input"
+        class="terminal-skip-input"
+        type="button"
+        aria-controls="terminal-composer">
+  {{ t('terminal.skip_input') }}
+</button>
 <div id="terminal"
      class="terminal-host"
      role="region"
@@ -214,9 +317,22 @@
      data-workspace-computer="{{ workspace.connection_label or t('home.this_computer') }}"
      data-device-id="{{ current_device_id }}"
      data-pane-mode-capable="true"
-     data-terminal-role="{{ terminal.role | default('shell') }}"></div>
+     data-terminal-role="{{ terminal.role | default('shell') }}">
+  <span id="terminal-input-help" class="terminal-input-help">
+    {{ t('terminal.input_direct_help') }}
+  </span>
+</div>
 
-<div class="terminal-composer">
+<div id="terminal-composer" class="terminal-composer">
+  <div id="terminal-copy-controls" class="terminal-copy-controls" hidden>
+    <span id="terminal-copy-hint">{{ t('terminal.copy_hint') }}</span>
+    <button id="terminal-copy-selection" type="button" disabled>{{ t('terminal.copy_selection') }}</button>
+    <button id="terminal-copy-visible" type="button" disabled>{{ t('terminal.copy_visible') }}</button>
+    <span id="terminal-copy-status" role="status" aria-live="polite"></span>
+    <textarea id="terminal-copy-fallback" readonly hidden rows="3" spellcheck="false"
+              autocomplete="off" aria-label="{{ t('terminal.copy_selection') }}"
+              aria-describedby="terminal-copy-status"></textarea>
+  </div>
   <div class="quick-keys" aria-label="{{ t('terminal.more_keys') }}">
     <div class="terminal-key-rail">
       <button class="terminal-keycap" type="button" data-terminal-key="\u001b">Esc</button>
@@ -319,6 +435,9 @@
 <script src="{{ static_url(request, 'vendor/xterm.js') }}?v=6.0.0"></script>
 <script src="{{ static_url(request, 'vendor/addon-unicode11.js') }}?v=0.8.0"></script>
 <script src="{{ static_url(request, 'terminal_copy.js') }}?v={{ static_asset_version('terminal_copy.js') }}"></script>
+<script src="{{ static_url(request, 'terminal_find.js') }}?v={{ static_asset_version('terminal_find.js') }}"></script>
+<script src="{{ static_url(request, 'terminal_links.js') }}?v={{ static_asset_version('terminal_links.js') }}"></script>
+<script src="{{ static_url(request, 'terminal_transfer.js') }}?v={{ static_asset_version('terminal_transfer.js') }}"></script>
 <script src="{{ static_url(request, 'terminal.js') }}?v={{ static_asset_version('terminal.js') }}"></script>
 <script src="{{ static_url(request, 'terminal_selection.js') }}?v={{ static_asset_version('terminal_selection.js') }}" defer></script>
 <script src="{{ static_url(request, 'mobile_scrollback.js') }}?v={{ static_asset_version('mobile_scrollback.js') }}" defer></script>

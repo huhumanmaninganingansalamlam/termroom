@@ -17,15 +17,17 @@
 {% macro workspace_run_menu(placement) %}
 {% if workspace_commands_visible %}
 <details class="workspace-run-menu workspace-run-menu-{{ placement }}" data-workspace-run-menu>
-  <summary aria-label="{{ t('workspace.run.open') }}" title="{{ t('workspace.run.open') }}">
+  {% set run_command_count = workspace_commands | length %}
+  <summary aria-label="{{ t('workspace.run.open') }}{% if run_command_count %} · {{ run_command_count }}{% endif %}"
+           title="{{ t('workspace.run.open') }}{% if run_command_count %} · {{ run_command_count }}{% endif %}">
     <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m8 5 10 7-10 7Z"/></svg>
-    <span>{{ t('workspace.run.open') }}</span>
+    <span>{{ t('workspace.run.open') }}{% if run_command_count %} · {{ run_command_count }}{% endif %}</span>
   </summary>
   <section class="workspace-run-popover">
     <header>
       <div class="workspace-run-heading">
         <strong>{{ t('workspace.run.heading') }}</strong>
-        <small>{{ t('workspace.run.copy') }}</small>
+        <small>{{ workspace.connection_label or t('home.this_computer') }} · {{ t('workspace.run.copy') }}</small>
       </div>
       <button class="workspace-run-close"
               type="button"
@@ -322,6 +324,7 @@
         data-loading-label="{{ t('files.drawer.loading') }}"
         data-error-label="{{ t('files.drawer.error') }}"
         data-new-tab-label="{{ t('files.drawer.new_tab') }}"
+        data-preview-label="{{ t('files.drawer.preview') }}"
         data-loaded-label="{{ t('files.drawer.loaded') }}"
         data-pagination-label="{{ t('files.pagination') }}"
         aria-labelledby="terminal-files-drawer-title">
@@ -346,6 +349,28 @@
         aria-label="{{ t('common.files') }}"></ul>
     <nav class="terminal-files-drawer-pagination" data-terminal-files-pagination
          aria-label="{{ t('files.pagination') }}"></nav>
+    <div class="terminal-files-drawer-preview" data-terminal-files-preview hidden>
+      <div class="terminal-files-drawer-preview-head">
+        <button type="button" data-terminal-files-preview-back
+                aria-label="{{ t('files.drawer.preview_back') }}"
+                title="{{ t('files.drawer.preview_back') }}">❮</button>
+        <button type="button"
+                data-terminal-files-copy-path
+                data-terminal-transfer-copy
+                title="{{ t('terminal.transfer_copy_path') }}"
+                aria-label="{{ t('terminal.transfer_copy_path') }}">{{ t('terminal.transfer_copy_path') }}</button>
+        <button type="button"
+                data-terminal-files-insert-path
+                data-terminal-transfer-insert
+                title="{{ t('terminal.transfer_insert_path') }}"
+                aria-label="{{ t('terminal.transfer_insert_path') }}">{{ t('terminal.transfer_insert_path') }}</button>
+        <a data-terminal-files-preview-full target="_blank" rel="noopener"
+           title="{{ t('files.drawer.preview_full') }}">{{ t('files.drawer.preview_full') }}</a>
+      </div>
+      <iframe class="terminal-files-drawer-preview-frame"
+              data-terminal-files-preview-frame
+              title="{{ t('files.drawer.preview') }}"></iframe>
+    </div>
     <footer class="terminal-files-drawer-footer">
       <button type="button" data-terminal-files-retry hidden>{{ t('files.drawer.retry') }}</button>
       <a href="/w/{{ workspace.id }}/files">{{ t('files.drawer.full') }}</a>

@@ -11,11 +11,25 @@
   };
   const tr = window.TermroomT || fallbackTranslate;
   const screenReaderModeToggle = document.querySelector("#terminal-screen-reader-mode");
-  if (screenReaderModeToggle) {
-    screenReaderModeToggle.checked = false;
-  }
-
+  const TERMINAL_SCREEN_READER_KEY = "termroom.terminal.screen-reader";
   const TERMINAL_FONT_SIZE_KEY = "termroom.terminal.font-size";
+  const loadTerminalScreenReaderMode = () => {
+    try {
+      return window.localStorage.getItem(TERMINAL_SCREEN_READER_KEY) === "true";
+    } catch {
+      return false;
+    }
+  };
+  const saveTerminalScreenReaderMode = (enabled) => {
+    try {
+      window.localStorage.setItem(TERMINAL_SCREEN_READER_KEY, String(enabled));
+    } catch {
+      // A blocked storage API leaves this preference scoped to the current page.
+    }
+  };
+  const initialTerminalScreenReaderMode = loadTerminalScreenReaderMode();
+  if (screenReaderModeToggle) screenReaderModeToggle.checked = initialTerminalScreenReaderMode;
+
   const DEFAULT_TERMINAL_FONT_SIZE = 14;
   const MIN_TERMINAL_FONT_SIZE = 12;
   const MAX_TERMINAL_FONT_SIZE = 20;
@@ -142,7 +156,7 @@
     lineHeight: 1.2,
     minimumContrastRatio: MINIMUM_TERMINAL_CONTRAST_RATIO,
     scrollback: 5000,
-    screenReaderMode: false,
+    screenReaderMode: initialTerminalScreenReaderMode,
     allowProposedApi: unicode11Available,
     theme: terminalTheme(),
   });
@@ -207,7 +221,7 @@
     if (paneMode?.shell_foreground === true && !paneMode.alternate && !paneMode.dead) return false;
     return reportMouse(event);
   };
-  term.options.screenReaderMode = false;
+  term.options.screenReaderMode = initialTerminalScreenReaderMode;
   const syncAccessibleTerminalRows = () => {
     // Expose the rendered viewport without copying text or enabling spoken output.
     const rows = host.querySelector(".xterm-rows");
@@ -219,6 +233,7 @@
   syncAccessibleTerminalRows();
   screenReaderModeToggle?.addEventListener("change", () => {
     term.options.screenReaderMode = screenReaderModeToggle.checked;
+    saveTerminalScreenReaderMode(screenReaderModeToggle.checked);
     syncAccessibleTerminalRows();
   });
   const terminalStringCellWidth = (value) => {
@@ -294,6 +309,14 @@
   // xterm has committed them. We only disable browser text transforms that
   // make shell input surprising on phones.
   const terminalTextarea = term.textarea || host.querySelector(".xterm-helper-textarea");
+  let terminalFocusFromKeyboard = false;
+  document.addEventListener("keydown", (event) => {
+    if (event.key === "Tab") terminalFocusFromKeyboard = true;
+  }, { capture: true });
+  document.addEventListener("pointerdown", () => {
+    terminalFocusFromKeyboard = false;
+    host.classList.remove("terminal-keyboard-focus");
+  }, { capture: true });
   if (terminalTextarea) {
     terminalTextarea.autocomplete = "off";
     terminalTextarea.autocapitalize = "off";
@@ -302,6 +325,16 @@
     terminalTextarea.inputMode = "text";
     terminalTextarea.setAttribute("enterkeyhint", "enter");
     terminalTextarea.setAttribute("aria-label", tr("terminal.input_direct_aria"));
+    terminalTextarea.setAttribute("aria-describedby", "terminal-input-help");
+    terminalTextarea.setAttribute("aria-keyshortcuts", "Alt+F10");
+    terminalTextarea.addEventListener("focus", () => {
+      host.classList.toggle("terminal-keyboard-focus", terminalFocusFromKeyboard);
+      terminalFocusFromKeyboard = false;
+    });
+    terminalTextarea.addEventListener("blur", () => {
+      terminalFocusFromKeyboard = false;
+      host.classList.remove("terminal-keyboard-focus");
+    });
     terminalTextarea.addEventListener("compositionstart", () =>
       host.classList.add("ime-composing"),
     );
@@ -309,6 +342,33 @@
       host.classList.remove("ime-composing"),
     );
   }
+
+  const focusTerminalToolbar = () => {
+    const toolbar = document.querySelector(".terminal-top-actions");
+    const target = [...(toolbar?.querySelectorAll("a[href], button") || [])].find(
+      (candidate) => !candidate.hidden
+        && !candidate.disabled
+        && candidate.getClientRects().length > 0,
+    );
+    if (!target) return false;
+    target.focus();
+    return document.activeElement === target;
+  };
+  term.attachCustomKeyEventHandler((event) => {
+    const leaveTerminal = event.key === "F10"
+      && event.altKey
+      && !event.ctrlKey
+      && !event.metaKey
+      && !event.shiftKey;
+    if (!leaveTerminal) return true;
+    event.preventDefault();
+    event.stopPropagation();
+    if (event.type === "keydown") {
+      host.classList.remove("terminal-keyboard-focus");
+      focusTerminalToolbar();
+    }
+    return false;
+  });
 
   let socket = null;
   let reconnectTimer = null;
@@ -338,6 +398,7 @@
   const composerRoot = document.querySelector(".terminal-composer");
   const openCommandEditor = document.querySelector("#open-command-editor");
   const closeCommandEditor = document.querySelector("#close-command-editor");
+  const skipTerminalInput = document.querySelector("#terminal-skip-input");
   const moreKeys = document.querySelector(".more-keys[data-popover]");
   let composerOpen = false;
   let mobileViewportBaseline = window.visualViewport?.height || window.innerHeight;
@@ -350,7 +411,8 @@
   let controlsInput = false;
   let controlClaimPending = false;
   let controlClaimId = 0;
-  let activationPending = document.visibilityState === "visible" && document.hasFocus();
+  let activationPending = false;
+  let reclaimInputAfterReconnect = false;
   let programmaticTerminalFocus = false;
   let handoffPaused = false;
   const releaseControlButton = document.querySelector("#terminal-release-control");
@@ -373,9 +435,33 @@
     setCopyMouseGate(selecting);
     terminalCopyModeActive = selecting;
     updateInputControl();
-    if (selecting) terminalTextarea?.blur();
-    else term.clearSelection();
+    updateCommandComposer();
+    for (const button of document.querySelectorAll(
+      "[data-terminal-key], [data-terminal-action], #ctrl-key, #paste-terminal, #focus-terminal",
+    )) button.disabled = selecting;
+    if (selecting) {
+      ctrlArmed = false;
+      ctrlButton?.setAttribute("aria-pressed", "false");
+      terminalTextarea?.blur();
+    } else {
+      term.clearSelection();
+      if (commandDelivery?.dataset.state === "selecting") setCommandDelivery("idle");
+    }
+    // Clearing an empty selection fires no xterm selection change, so the
+    // copy controls would keep the stale selecting state; announce the mode
+    // change on its own.
+    host.dispatchEvent(new Event("termroom:terminal-selection-changed"));
     return true;
+  };
+  host.termroomResumeTyping = () => {
+    if (coarsePrimaryPointer.matches || handoffPaused || !controlsInput) return;
+    programmaticTerminalFocus = true;
+    try {
+      if (composerOpen) commandInput?.focus();
+      else term.focus();
+    } finally {
+      programmaticTerminalFocus = false;
+    }
   };
   host.termroomGetSelection = () => term.hasSelection() ? term.getSelection() : "";
   host.termroomGetVisibleText = () =>
@@ -384,6 +470,15 @@
     host.dispatchEvent(new Event("termroom:terminal-selection-changed"));
   });
   window.dispatchEvent?.(new Event("termroom:terminal-copy-ready"));
+  host.termroomFindControls = window.TermroomTerminalFind?.installTerminalFindControls({
+    terminalHost: host,
+    term,
+  });
+  host.termroomLinkControls = window.TermroomTerminalLinks?.installTerminalLinks({
+    terminalHost: host,
+    term,
+  });
+  let syncConnectedStatus = () => {};
   const acceptInputControl = (value) => {
     if (
       value?.terminal_id !== host.dataset.terminalId ||
@@ -412,8 +507,12 @@
       setInputError(tr(value.released ? "terminal.control_released" : "terminal.control_release_refused"));
     }
     updateInputControl();
+    syncConnectedStatus();
   };
-  const resetInputControl = () => {
+  const resetInputControl = ({ preserveReclaim = false } = {}) => {
+    reclaimInputAfterReconnect = preserveReclaim && (
+      reclaimInputAfterReconnect || controlsInput
+    );
     controlGeneration = null;
     controlRevision = 0;
     controlsInput = false;
@@ -424,7 +523,8 @@
     updateInputControl();
   };
   const claimInputControl = () => {
-    if (handoffPaused || programmaticTerminalFocus || document.visibilityState !== "visible" || !document.hasFocus()) return;
+    if (terminalCopyModeActive || handoffPaused || programmaticTerminalFocus) return;
+    if (document.visibilityState !== "visible" || !document.hasFocus()) return;
     if (controlClaimPending) return;
     activationPending = true;
     if (socket?.readyState !== WebSocket.OPEN) return;
@@ -452,8 +552,8 @@
     return true;
   };
   updateInputControl();
-  window.addEventListener("focus", claimInputControl);
   document.addEventListener("pointerdown", (event) => {
+    if (terminalCopyModeActive || event.target.closest?.("#terminal-copy-controls")) return;
     if (event.target.closest?.("#terminal, .terminal-composer, [data-terminal-switch]")) {
       handoffPaused = false;
       setInputError();
@@ -461,6 +561,7 @@
     }
   }, true);
   document.addEventListener("focusin", (event) => {
+    if (terminalCopyModeActive || programmaticTerminalFocus) return;
     if (event.target.closest?.("#terminal, .terminal-composer")) {
       handoffPaused = false;
       claimInputControl();
@@ -477,6 +578,21 @@
   const setStatusMessage = (message) => {
     statusLabel.textContent = message;
     status.setAttribute("aria-label", message);
+  };
+
+  let lastPresenceCount = 1;
+  const connectedStatusMessage = (count = lastPresenceCount) => {
+    if (controlsInput || controlClaimPending) {
+      return count > 1
+        ? tr("terminal.status.connected_many", { count })
+        : tr("terminal.status.connected");
+    }
+    return count > 1
+      ? tr("terminal.status.view_only_many", { count })
+      : tr("terminal.status.view_only");
+  };
+  syncConnectedStatus = () => {
+    if (isConnected) setStatusMessage(connectedStatusMessage());
   };
 
   const setStatus = (message, connected = false) => {
@@ -524,15 +640,12 @@
         acceptInputControl({ ...presence, generation: controlGeneration, terminal_id: terminalId });
       }
       const count = Number(presence.count || 0);
+      lastPresenceCount = Math.max(1, count);
       const revision = Number(presence.input_revision || 0);
       if (!presenceInitialized) {
         presenceInitialized = true;
         lastInputRevision = revision;
-        setStatusMessage(
-          count > 1
-            ? tr("terminal.status.connected_many", { count })
-            : tr("terminal.status.connected")
-        );
+        setStatusMessage(connectedStatusMessage(lastPresenceCount));
         return;
       }
       const otherDevice =
@@ -550,11 +663,7 @@
         otherInputTimer = window.setTimeout(updatePresence, 1800);
         return;
       }
-      setStatusMessage(
-        count > 1
-          ? tr("terminal.status.connected_many", { count })
-          : tr("terminal.status.connected")
-      );
+      setStatusMessage(connectedStatusMessage(lastPresenceCount));
     } catch {
       // The WebSocket status remains the source of truth when polling fails.
     } finally {
@@ -717,11 +826,31 @@
     }
   });
 
-  const setComposerOpen = (open, { focus = true } = {}) => {
+  let commandStatePersistenceSuppressed = false;
+  const commandComposerKey = () =>
+    `termroom:command-editor-open:${host.dataset.workspaceId}:${host.dataset.terminalId}`;
+  const loadCommandComposerOpen = () => {
+    try {
+      return sessionStorage.getItem(commandComposerKey()) === "true";
+    } catch {
+      return false;
+    }
+  };
+  const persistCommandComposerOpen = () => {
+    if (commandStatePersistenceSuppressed) return;
+    try {
+      if (composerOpen) sessionStorage.setItem(commandComposerKey(), "true");
+      else sessionStorage.removeItem(commandComposerKey());
+    } catch {
+      // Storage is optional; the current page still retains its open state.
+    }
+  };
+  const setComposerOpen = (open, { focus = true, persist = true } = {}) => {
     composerOpen = Boolean(open);
     openCommandEditor?.setAttribute("aria-expanded", String(composerOpen));
     composerRoot?.classList.toggle("command-editor-open", composerOpen);
     if (composePane) composePane.hidden = !composerOpen;
+    if (persist) persistCommandComposerOpen();
     if (focus) {
       if (composerOpen) {
         document.querySelector("#command-input")?.focus();
@@ -731,6 +860,27 @@
     }
     window.setTimeout(() => scheduleResize(), 0);
   };
+  const restoreCommandComposer = () => {
+    setComposerOpen(loadCommandComposerOpen(), { focus: false, persist: false });
+  };
+  const focusTerminalControlsAfterInput = () => {
+    const commandInputTarget = composerOpen
+      ? document.querySelector("#command-input") : null;
+    const candidates = [
+      ...(commandInputTarget ? [commandInputTarget] : []),
+      ...(composerRoot?.querySelectorAll(
+        "button:not([disabled]), textarea:not([disabled]):not([readonly]), "
+        + "input:not([disabled]):not([type='hidden']), a[href]",
+      ) || []),
+    ];
+    const target = candidates.find((candidate) =>
+      !candidate.hidden && candidate.getClientRects().length > 0,
+    );
+    if (!target) return false;
+    target.focus({ preventScroll: true });
+    return document.activeElement === target;
+  };
+  skipTerminalInput?.addEventListener("click", focusTerminalControlsAfterInput);
 
   const updateMobileKeyboardState = () => {
     const viewport = window.visualViewport;
@@ -765,12 +915,12 @@
       setComposerOpen(false, { focus: false });
     }
   });
-  setComposerOpen(false, { focus: false });
+  setComposerOpen(false, { focus: false, persist: false });
 
   const connect = () => {
     window.clearTimeout(reconnectTimer);
     cancelPresenceRequest();
-    resetInputControl();
+    resetInputControl({ preserveReclaim: true });
     const previousSocket = socket;
     const scheme = location.protocol === "https:" ? "wss" : "ws";
     const epoch = ++connectionEpoch;
@@ -801,7 +951,7 @@
     const completeInitialScreen = () => {
       if (!paneMode || !initialOutputParsed || isConnected) return;
       host.dataset.terminalReady = "true";
-      setStatus(tr("terminal.status.connected"), true);
+      setStatus(connectedStatusMessage(), true);
       updatePresence();
     };
 
@@ -812,7 +962,10 @@
       }
       reconnectDelay = 500;
       scheduleResize(true);
-      if (activationPending) claimInputControl();
+      if (activationPending || reclaimInputAfterReconnect) {
+        reclaimInputAfterReconnect = false;
+        claimInputControl();
+      }
       // A reconnect must not steal focus from another active UI control.
       const focusedElement = document.activeElement;
       if (
@@ -880,7 +1033,6 @@
     nextSocket.addEventListener("close", (event) => {
       if (epoch !== connectionEpoch || nextSocket !== socket) return;
       cancelPresenceRequest();
-      resetInputControl();
       const terminalCloseMessages = {
         4401: tr("terminal.status.auth_required"),
         4403: tr("terminal.status.rejected"),
@@ -889,6 +1041,7 @@
       };
       const terminalCloseMessage = terminalCloseMessages[event.code];
       reconnectAllowed = !terminalCloseMessage;
+      resetInputControl({ preserveReclaim: reconnectAllowed });
       setStatus(terminalCloseMessage || tr("terminal.status.reconnecting"));
       if (reconnectButton) {
         reconnectButton.hidden = !reconnectAllowed;
@@ -903,9 +1056,10 @@
     });
     nextSocket.addEventListener("error", () => nextSocket.close());
   };
+  const terminalSocketNeedsReconnect = () =>
+    !socket || socket.readyState === WebSocket.CLOSED;
   reconnectButton?.addEventListener("click", () => {
     if (reconnectAllowed) {
-      activationPending = true;
       connect();
     }
   });
@@ -916,7 +1070,7 @@
     connectionEpoch += 1;
     window.clearTimeout(reconnectTimer);
     cancelPresenceRequest();
-    resetInputControl();
+    resetInputControl({ preserveReclaim: true });
     initialOutputParsed = false;
     const previousSocket = socket;
     socket = null;
@@ -930,7 +1084,8 @@
     }
   });
   window.addEventListener("online", () => {
-    if (reconnectAllowed && !socket && document.visibilityState !== "hidden") connect();
+    if (reconnectAllowed && terminalSocketNeedsReconnect()
+      && document.visibilityState !== "hidden") connect();
   });
 
   let nextTerminalDataIsUserInput = false;
@@ -999,8 +1154,7 @@
       cancelPresenceRequest();
       return;
     }
-    if (document.hasFocus()) claimInputControl();
-    if (reconnectAllowed && socket?.readyState === WebSocket.CLOSED) {
+    if (reconnectAllowed && terminalSocketNeedsReconnect()) {
       connect();
       return;
     }
@@ -1008,7 +1162,7 @@
     scheduleActivityAcknowledge();
   });
   window.addEventListener("focus", () => {
-    if (reconnectAllowed && socket?.readyState === WebSocket.CLOSED) {
+    if (reconnectAllowed && terminalSocketNeedsReconnect()) {
       connect();
       return;
     }
@@ -1145,11 +1299,15 @@
   };
   const commandDraftKey = () => `termroom:command-draft:${host.dataset.workspaceId}:${host.dataset.terminalId}`;
   const persistCommandDraft = () => {
-    if (!commandInput) return;
+    if (!commandInput || commandStatePersistenceSuppressed) return;
     try {
       if (commandInput.value) {
         sessionStorage.setItem(commandDraftKey(), JSON.stringify({
-          value: commandInput.value, unconfirmed: commandUnconfirmed,
+          value: commandInput.value,
+          unconfirmed: commandUnconfirmed,
+          selectionStart: commandInput.selectionStart,
+          selectionEnd: commandInput.selectionEnd,
+          selectionDirection: commandInput.selectionDirection,
         }));
       } else {
         sessionStorage.removeItem(commandDraftKey());
@@ -1162,18 +1320,56 @@
     if (!commandInput) return;
     commandInput.value = "";
     commandUnconfirmed = false;
+    let selectionStart = 0;
+    let selectionEnd = 0;
+    let selectionDirection = "none";
     try {
       const draft = JSON.parse(sessionStorage.getItem(commandDraftKey()));
       if (typeof draft?.value === "string") {
         commandInput.value = draft.value;
         commandUnconfirmed = draft.unconfirmed === true;
+        const fallback = commandInput.value.length;
+        selectionStart = Number.isSafeInteger(draft.selectionStart)
+          ? Math.min(fallback, Math.max(0, draft.selectionStart)) : fallback;
+        selectionEnd = Number.isSafeInteger(draft.selectionEnd)
+          ? Math.min(fallback, Math.max(selectionStart, draft.selectionEnd)) : selectionStart;
+        selectionDirection = ["forward", "backward", "none"].includes(
+          draft.selectionDirection,
+        ) ? draft.selectionDirection : "none";
       }
     } catch {
       // A malformed or unavailable draft never becomes terminal input.
     }
+    try {
+      commandInput.setSelectionRange(selectionStart, selectionEnd, selectionDirection);
+    } catch {
+      // An unavailable selection API must not discard the restored draft.
+    }
     setCommandDelivery(commandUnconfirmed ? "unconfirmed" : "idle");
     updateCommandComposer();
   };
+  const clearPersistedCommandState = () => {
+    commandStatePersistenceSuppressed = true;
+    try {
+      for (let index = sessionStorage.length - 1; index >= 0; index -= 1) {
+        const key = sessionStorage.key(index);
+        if (key?.startsWith("termroom:command-draft:")
+          || key?.startsWith("termroom:command-editor-open:")) {
+          sessionStorage.removeItem(key);
+        }
+      }
+    } catch {
+      // Logout still clears the live draft when storage is unavailable.
+    }
+    commandInput.value = "";
+    commandUnconfirmed = false;
+    setCommandDelivery("idle");
+    setComposerOpen(false, { focus: false, persist: false });
+  };
+  document.querySelector('form[action="/logout"]')?.addEventListener(
+    "submit",
+    clearPersistedCommandState,
+  );
   const resetCommandDelivery = () => {
     if (commandPending) setCommandDelivery("unconfirmed");
     commandPending = false;
@@ -1214,7 +1410,7 @@
   });
   commandInput?.addEventListener("focus", updateMobileKeyboardState);
   commandInput?.addEventListener("blur", () => window.setTimeout(updateMobileKeyboardState, 0));
-  const commandReady = () => isConnected && initialOutputParsed
+  const commandReady = () => !terminalCopyModeActive && isConnected && initialOutputParsed
     && (host.dataset.paneModeCapable !== "true" || paneMode !== null)
     && paneMode?.dead !== true && paneMode?.in_mode !== true
     && socket?.readyState === WebSocket.OPEN;
@@ -1234,6 +1430,7 @@
       commandMeta.textContent =
         commandPending ? tr("terminal.command_sending")
         : commandUnconfirmed ? tr("terminal.command_unconfirmed")
+        : terminalCopyModeActive ? tr("terminal.command_delivery.selecting")
         : paneMode?.dead ? tr("terminal.command_pane_ended", { pane: paneMode.pane })
         : paneMode?.in_mode ? tr("terminal.command_pane_in_mode", { pane: paneMode.pane })
         : !ready ? tr("terminal.command_waiting")
@@ -1249,6 +1446,10 @@
     event.preventDefault();
     if (composerComposing || commandPending) return;
     if (!commandInput.value.trim()) return;
+    if (terminalCopyModeActive) {
+      if (!commandUnconfirmed) setCommandDelivery("selecting");
+      return;
+    }
     if (!commandReady()) {
       setCommandDelivery(paneMode?.dead ? "pane_ended"
         : paneMode?.in_mode ? "pane_in_mode" : "not_sent");
@@ -1275,10 +1476,11 @@
         resetCommandDelivery();
         return;
       }
-      if (!controlsInput && !controlClaimPending) {
+      if (terminalCopyModeActive || (!controlsInput && !controlClaimPending)) {
         resetCommandDelivery();
         commandUnconfirmed = false;
-        setCommandDelivery(commandInput.value === command ? "not_in_control" : "idle");
+        const reason = terminalCopyModeActive ? "selecting" : "not_in_control";
+        setCommandDelivery(commandInput.value === command ? reason : "idle");
         persistCommandDraft();
         updateCommandComposer();
         return;
@@ -1308,6 +1510,22 @@
     }
   });
   restoreCommandDraft();
+  restoreCommandComposer();
+
+  // Shared transfer surfaces (drawer preview head, output links, upload
+  // dialog) insert one confirmed literal path at the draft cursor:
+  // editable text, never PTY input and never an automatic Run.
+  host.termroomInsertCommandDraft = (text) => {
+    if (!commandInput || typeof text !== "string" || !text) return false;
+    setComposerOpen(true, { focus: false });
+    const start = commandInput.selectionStart ?? commandInput.value.length;
+    const end = commandInput.selectionEnd ?? start;
+    commandInput.setRangeText(text, start, end, "end");
+    commandInput.focus();
+    commandInput.dispatchEvent(new Event("input"));
+    commandInput.setSelectionRange(start + text.length, start + text.length);
+    return true;
+  };
 
   const bindCommandReuse = (button) => {
     button.addEventListener("click", () => {
@@ -1391,7 +1609,7 @@
     presenceInitialized = false;
     lastInputRevision = 0;
     resetTerminalActivityState();
-    setComposerOpen(false, { focus: false });
+    setComposerOpen(false, { focus: false, persist: false });
     closeMoreKeys({ focus: false });
     closeTerminalPopovers();
     document.body.classList.remove("terminal-keyboard-open");
@@ -1405,6 +1623,7 @@
       term.clearSelection?.();
       host.dataset.terminalId = targetId;
       restoreCommandDraft();
+      restoreCommandComposer();
       host.dataset.terminalRole = targetRole;
       shellTerminal = true;
       terminalTabs.forEach((candidate) => {
@@ -1465,6 +1684,9 @@
         || event.shiftKey
         || event.altKey;
       if (event.defaultPrevented || modifiedClick || tab.target === "_blank") return;
+      if ((tab.dataset.terminalSwitch || "") !== host.dataset.terminalId) {
+        activationPending = true;
+      }
       if (switchShellTerminal(tab)) event.preventDefault();
     });
   });

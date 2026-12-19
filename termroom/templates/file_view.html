@@ -79,6 +79,9 @@
         {% elif preview.truncated %}
         <span>{{ t('file_view.partial', size=format_size(preview.size)) }}</span>
         {% endif %}
+        {% if view_line %}
+        <span class="file-view-line-note">{% if line_outside %}{{ t('file_view.line_outside', line=view_line) }}{% else %}{{ t('file_view.line_at', line=view_line) }}{% endif %}</span>
+        {% endif %}
       </div>
       {% if preview.truncated %}
       <nav class="preview-mode-switch" aria-label="{{ t('file_view.position') }}">
@@ -90,6 +93,37 @@
       {% endif %}
     </header>
     <pre class="file-text-preview"><code>{{ preview.content }}</code></pre>
+    {% if view_line and not line_outside %}
+    <script nonce="{{ request.state.csp_nonce }}">
+      (() => {
+        // The verified line position from a file:line link scrolls into
+        // view and highlights one row; a truncated render never fabricates
+        // the missing rows around it.
+        const pre = document.querySelector(".file-text-preview");
+        const node = pre?.querySelector("code")?.firstChild || pre?.firstChild;
+        if (!node || node.nodeType !== 3) return;
+        let index = -1;
+        for (let count = 0; count < {{ view_line }} - 1; count += 1) {
+          index = node.data.indexOf("\n", index + 1);
+          if (index < 0) break;
+        }
+        if (index < 0 && {{ view_line }} > 1) return;
+        const start = index + 1;
+        let end = node.data.indexOf("\n", start);
+        if (end < 0) end = node.data.length;
+        const range = document.createRange();
+        range.setStart(node, start);
+        range.setEnd(node, end);
+        range.surroundContents(
+          Object.assign(document.createElement("span"), {
+            className: "file-text-preview-line",
+          }),
+        );
+        const rect = range.getBoundingClientRect();
+        window.scrollTo({ top: window.scrollY + rect.top - 96 });
+      })();
+    </script>
+    {% endif %}
   </section>
   {% else %}
   <section class="empty-state binary-preview">

@@ -41,23 +41,53 @@
       }
     };
 
+    let copyRequest = 0;
+    const fallback = document.querySelector("#terminal-copy-fallback");
+    const clearStatus = () => {
+      copyRequest++;
+      copyModeButton?.removeAttribute("data-copied");
+      if (copyStatus) copyStatus.textContent = "";
+      if (fallback) {
+        fallback.hidden = true;
+        fallback.value = "";
+      }
+    };
+    const showError = () => {
+      if (copyStatus) copyStatus.textContent = tr("terminal.copy_error");
+    };
     const writeTerminalClipboard = async (text) => {
       if (!copyStatus) return;
+      clearStatus();
       if (!text) {
         copyStatus.textContent = tr("terminal.copy_empty");
         return;
       }
-      if (!window.isSecureContext || typeof navigator.clipboard?.writeText !== "function") {
-        copyStatus.textContent = tr("terminal.copy_error");
-        return;
-      }
-      try {
-        await navigator.clipboard.writeText(text);
-        if (getSelectionMode() === selectionOwnership.COPY_XTERM) {
-          copyStatus.textContent = tr("terminal.copy_success");
+      const request = copyRequest;
+      if (window.isSecureContext && typeof navigator.clipboard?.writeText === "function") {
+        try {
+          await navigator.clipboard.writeText(text);
+          if (request === copyRequest) {
+            copyStatus.textContent = tr("terminal.copy_success");
+            if (getSelectionMode() !== selectionOwnership.COPY_XTERM) {
+              copyModeButton?.setAttribute("data-copied", tr("terminal.copy_success"));
+              window.setTimeout(() => {
+                if (request === copyRequest) copyModeButton?.removeAttribute("data-copied");
+              }, 1800);
+            }
+          }
+          return;
+        } catch {
+          // Keep this exact selection available to the browser's native Copy action.
         }
-      } catch {
-        copyStatus.textContent = tr("terminal.copy_error");
+      }
+      if (request !== copyRequest) return;
+      if (getSelectionMode() !== selectionOwnership.COPY_XTERM) toggleCopy();
+      showError();
+      if (fallback) {
+        fallback.value = text;
+        fallback.hidden = false;
+        fallback.focus({ preventScroll: true });
+        fallback.select();
       }
     };
     const copyTerminalSelection = () =>
@@ -65,26 +95,49 @@
     const copyVisibleTerminal = () =>
       writeTerminalClipboard(terminalHost.termroomGetVisibleText?.() || "");
 
-    copyModeButton?.addEventListener("click", () => {
+    const toggleCopy = () => {
       if (typeof terminalHost.termroomSetCopyMode !== "function") return;
+      const exiting = getSelectionMode() === selectionOwnership.COPY_XTERM;
       applySelectionOwnership({
-        type: getSelectionMode() === selectionOwnership.COPY_XTERM ? "stop-copy" : "start-copy",
+        type: exiting ? "stop-copy" : "start-copy",
         mouseTracking: mouseTrackingActive(),
         away: !atLiveBottom(),
       });
-    });
+      if (exiting && getSelectionMode() !== selectionOwnership.COPY_XTERM) {
+        terminalHost.termroomResumeTyping?.();
+      }
+    };
+    copyModeButton?.addEventListener("click", toggleCopy);
+    document.addEventListener("keydown", (event) => {
+      if (event.isComposing || event.defaultPrevented || event.altKey) return;
+      const selecting = getSelectionMode() === selectionOwnership.COPY_XTERM;
+      if (!terminalHost.contains(event.target) && !(selecting && (
+        copyControls?.contains(event.target) || copyModeButton?.contains(event.target)
+      ))) return;
+      const escape = selecting && event.key === "Escape"
+        && !event.ctrlKey && !event.metaKey && !event.shiftKey;
+      const copyShortcut = (event.code === "KeyC" || event.key?.toLowerCase() === "c")
+        && (event.ctrlKey || event.metaKey) && event.target !== fallback
+        && getSelectionMode() !== selectionOwnership.READING_NATIVE;
+      const selectedText = copyShortcut ? terminalHost.termroomGetSelection?.() : "";
+      if (!escape && !selectedText) return;
+      event.preventDefault();
+      event.stopPropagation();
+      if (event.repeat) return;
+      if (escape) toggleCopy();
+      else void writeTerminalClipboard(selectedText);
+    }, true);
     copySelectionButton?.addEventListener("click", () => { void copyTerminalSelection(); });
     copyVisibleButton?.addEventListener("click", () => { void copyVisibleTerminal(); });
-    terminalHost.addEventListener("termroom:terminal-selection-changed", syncTerminalCopyActions);
+    terminalHost.addEventListener("termroom:terminal-selection-changed", () => {
+      if (terminalHost.termroomGetSelection?.() && fallback?.hidden) clearStatus();
+      syncTerminalCopyActions();
+    });
+    window.addEventListener("termroom:terminal-switching", clearStatus);
+    window.addEventListener("pagehide", clearStatus);
     window.addEventListener("termroom:terminal-copy-ready", syncTerminalCopyActions);
     syncTerminalCopyActions();
 
-    const showError = () => {
-      if (copyStatus) copyStatus.textContent = tr("terminal.copy_error");
-    };
-    const clearStatus = () => {
-      if (copyStatus) copyStatus.textContent = "";
-    };
     return Object.freeze({
       sync: syncTerminalCopyActions,
       showError,

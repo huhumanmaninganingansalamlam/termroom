@@ -30,6 +30,15 @@ composition 중간 값을 PTY에 직접 전송하지 않는다.
 - IME composition 중에는 submit하지 않는다.
 - 사용자가 `실행 / Run`을 눌렀을 때만 하나의 command로 보낸다.
 - 실행 또는 닫기 후 editor를 접어 terminal 출력 공간을 즉시 복구한다.
+- 같은 browser tab에서 Output이나 다른 화면을 왕복하면 Terminal별 초안, 커서·선택
+  범위와 editor 열림 상태를 복원한다. 복원은 command를 전송하거나 software keyboard를
+  자동으로 열지 않는다.
+- 명시적으로 로그아웃하면 같은 tab에 저장된 모든 Terminal command 초안을 지운다.
+- Terminal 안의 `Tab`과 `Shift+Tab`은 shell/TUI 입력으로 유지한다. 키보드 사용자는
+  `Alt+F10`(macOS에서는 `Option+F10`)으로 Terminal 상단 도구에 포커스를 옮길 수 있고,
+  이 shortcut은 PTY에 어떤 byte도 보내지 않는다. 상단 도구 다음의
+  `터미널 입력 건너뛰기 / Skip terminal input`은 포커스될 때만 화면에 나타나며,
+  활성화하면 PTY가 소유한 Tab 경계를 넘어 하단 보조키와 command editor로 이동한다.
 
 따라서 command editor는 IME 우회책이나 가짜 terminal이 아니다.
 
@@ -105,8 +114,15 @@ the person explicitly selects **Exit selection / 선택 종료**, or switches Te
   It does not fetch the scrollback history and does not mean the whole tmux
   backlog. It merges soft-wrapped rows and omits trailing empty rows.
 - Clipboard write requires a secure browser context and permission. On rejection
-  the UI shows failure; browser-native Ctrl+C or ⌘C on a selection remains a
-  fallback. No success claim is based solely on clicking the button.
+  the exact text appears selected in a read-only field for native browser
+  copy. Exiting selection clears that field. In selection mode Ctrl+C and
+  ⌘C copy a selected xterm range. Esc in the Terminal or copy controls exits
+  without sending a byte. A desktop with input control resumes typing in the
+  open draft or the Terminal. With the Terminal focused, an existing xterm
+  selection (including Shift-drag on Linux) can also be copied directly.
+  With no selection and normal input active, Ctrl+C still interrupts.
+  Editing a draft while selecting remains possible. Run and helper
+  keys wait until exit and nothing is submitted automatically.
 - The current mouse protocol is restored on exit even if the TUI changed its
   requested protocol while selection was active. Normal tmux/Vim mouse input
   remains available immediately after exiting the mode.
@@ -157,6 +173,12 @@ Termroom은 browser IDE를 제공하는 대신 Vim/Neovim과 다른 TUI가 실�
 모든 연결 화면은 하나의 tmux pane 문자 grid를 공유하며, 가장 최근에 실제 사용자 입력을
 보낸 viewport의 rows와 columns가 크기를 결정한다. 다른 화면의 연결, focus, reload와
 수동적인 viewport resize는 공유 grid를 바꾸지 않는다.
+
+새 browser/device view는 기존 browser가 입력권을 가진 동안 보기 전용으로 연결된다.
+일반 page focus, 연결, reload는 입력권을 빼앗지 않는다. 사용자가 Terminal, command
+composer 또는 다른 Terminal tab을 실제로 활성화할 때만 그 view가 입력권을 요청한다.
+일시적인 network reconnect는 끊기기 전에 입력권을 가진 view만 다시 요청하며, status는
+현재 view가 입력 가능한지 또는 Terminal을 눌러야 하는지를 명시한다.
 
 256-color와 bundled Nerd Font glyph를 기본 확인 범위로 둔다. true color는 browser, tmux와
 target terminfo가 함께 지원할 때만 보장할 수 있으므로 실제 end-to-end 검증 없이 완전 지원으로

@@ -126,6 +126,13 @@
   <script nonce="{{ request.state.csp_nonce }}">
     window.TermroomLocale = {{ locale | tojson }};
     window.TermroomI18n = {{ i18n_messages | tojson }};
+    window.TermroomT = (key, values = {}) => {
+      let text = window.TermroomI18n[key] || key;
+      Object.entries(values).forEach(([name, value]) => {
+        text = text.replaceAll(`{${name}}`, String(value));
+      });
+      return text;
+    };
   </script>
   {% block extra_head %}{% endblock %}
 </head>

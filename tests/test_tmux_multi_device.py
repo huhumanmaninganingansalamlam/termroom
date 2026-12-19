@@ -1718,6 +1718,12 @@ def test_real_chrome_tui_copy_preserves_clipboard_and_pty_input(
                 time.sleep(0.1)
             else:
                 raise AssertionError("Isolated Chrome copy Terminal did not become ready")
+            assert evaluate("""(() => {
+              const live = document.querySelector('.terminal-scroll-live');
+              return live.textContent === window.TermroomI18n['terminal.live_view']
+                && live.getAttribute('aria-label')
+                  === window.TermroomI18n['terminal.live_view_label'];
+            })()""")
             target = f"{workspace['tmux_session']}:{terminal['tmux_window']}"
             assert evaluate("""(() => {
               document.querySelector('#open-command-editor').click();
@@ -1770,9 +1776,8 @@ finally:
                 raise AssertionError("Real TUI copy fixture not painted or not tracking mouse")
 
             # A non-modified drag is passed to the TUI before selecting copy mode.
-            # Copy controls change the viewport layout. Recalculate after each
-            # toggle instead of sending synthetic mouse events to stale pixels.
-            def tui_drag() -> None:
+            def tui_drag(*, shift: bool = False) -> None:
+                modifiers = 8 if shift else 0
                 x = evaluate("""(() => {
                   const host=document.querySelector('#terminal');
                   const screen=host.querySelector('.xterm-screen').getBoundingClientRect();
@@ -1782,7 +1787,8 @@ finally:
                   return {sx:screen.left+w,ex:screen.left+w*17,y:screen.top+row.height/2};
                 })()""")
                 cdp("Input.dispatchMouseEvent", {
-                    "type": "mousePressed", "x": x["sx"], "y": x["y"],
+                    "modifiers": modifiers, "type": "mousePressed",
+                    "x": x["sx"], "y": x["y"],
                     "button": "left", "buttons": 1, "clickCount": 1,
                 })
                 # A real pointer moves through intermediate cells while held.
@@ -1790,13 +1796,14 @@ finally:
                 # requestAnimationFrame and leave no selection at mouseup.
                 for index in range(1, 8):
                     cdp("Input.dispatchMouseEvent", {
-                        "type": "mouseMoved",
+                        "modifiers": modifiers, "type": "mouseMoved",
                         "x": x["sx"] + (x["ex"] - x["sx"]) * index / 7,
                         "y": x["y"], "button": "left", "buttons": 1,
                     })
                     time.sleep(0.025)
                 cdp("Input.dispatchMouseEvent", {
-                    "type": "mouseReleased", "x": x["ex"], "y": x["y"],
+                    "modifiers": modifiers, "type": "mouseReleased",
+                    "x": x["ex"], "y": x["y"],
                     "button": "left", "buttons": 0, "clickCount": 1,
                 })
 
@@ -1855,12 +1862,43 @@ finally:
                 time.sleep(0.05)
             else:
                 raise AssertionError("Selected xterm text did not enable Copy selection")
+            def press_key(key: str, code: str, virtual_key: int, modifiers: int = 0) -> None:
+                for kind in ("rawKeyDown", "keyUp"):
+                    cdp("Input.dispatchKeyEvent", {
+                        "type": kind, "key": key, "code": code,
+                        "windowsVirtualKeyCode": virtual_key, "modifiers": modifiers,
+                    })
+
+            # Copy from the focused xterm, the path people use before reaching
+            # for a toolbar button. Do not count a previously copied value.
+            assert evaluate(
+                "navigator.clipboard.writeText('before-shortcut').then(()=>true)",
+                await_promise=True,
+            )
+            press_key("c", "KeyC", 67, modifiers=2)
+            deadline = time.monotonic() + 3
+            while time.monotonic() < deadline:
+                if evaluate("navigator.clipboard.readText()", await_promise=True) == selected:
+                    break
+                time.sleep(0.05)
+            else:
+                raise AssertionError("Ctrl+C did not copy the exact TUI selection")
+            assert copy_bytes.read_bytes() == before_copy
+            assert evaluate(
+                "navigator.clipboard.writeText('before-button').then(()=>true)",
+                await_promise=True,
+            )
+            assert evaluate(
+                "document.querySelector('#terminal').termroomGetSelection()"
+            ) == selected
             tui_click("#terminal-copy-selection")
             deadline = time.monotonic() + 3
             while time.monotonic() < deadline:
                 if evaluate(
                     "document.querySelector('#terminal-copy-status').textContent"
-                ) == "Copied to clipboard":
+                ) == "Copied to clipboard" and evaluate(
+                    "navigator.clipboard.readText()", await_promise=True,
+                ) == selected:
                     break
                 time.sleep(0.05)
             else:
@@ -1934,23 +1972,86 @@ finally:
             while time.monotonic() < deadline:
                 if evaluate(
                     "document.querySelector('#terminal-copy-status').textContent"
-                ) == (
-                    "Could not copy. Use Ctrl+C or ⌘C on the selection; "
-                    "clipboard permission or HTTPS may be required."
-                ):
+                ) == "Clipboard blocked. Copy the selected text below using your browser.":
                     break
                 time.sleep(0.05)
             else:
                 raise AssertionError("Browser clipboard write denial was not surfaced")
-            tui_click("#terminal-copy-mode")
+            fallback_text = evaluate("""(() => {
+              const field = document.querySelector('#terminal-copy-fallback');
+              return field.readOnly && !field.hidden && document.activeElement === field
+                  ? field.value.slice(field.selectionStart, field.selectionEnd) : null;
+            })()""")
+            assert fallback_text == visible
+            assert copy_bytes.read_bytes() == before_copy
+            press_key("Escape", "Escape", 27)
             assert evaluate(
                 "document.querySelector('#terminal-copy-mode').getAttribute('aria-pressed')"
             ) == "false"
+            assert evaluate("document.querySelector('#terminal-copy-fallback').value") == ""
+            assert evaluate("document.activeElement.matches('.xterm-helper-textarea')")
+            assert copy_bytes.read_bytes() == before_copy
+            tui_click("#terminal-copy-mode")
+            tui_click("#open-command-editor")
+            assert evaluate("document.querySelector('.send-command').disabled")
+            assert evaluate("document.querySelector('#paste-terminal').disabled")
+            press_key("Enter", "Enter", 13, modifiers=2)
+            assert evaluate("document.querySelector('#command-delivery').dataset.state") == (
+                "selecting"
+            )
+            assert evaluate("document.querySelector('#command-input').value") == (
+                "private-draft-한글-keep"
+            )
+            tui_click("#terminal-copy-mode")
+            assert evaluate("!document.querySelector('.send-command').disabled")
+            assert evaluate("document.activeElement.id") == "command-input"
+            tui_click("#close-command-editor")
+            time.sleep(0.2)
+            assert copy_bytes.read_bytes() == before_copy, "selection exit must never replay"
+            press_key("c", "KeyC", 67, modifiers=2)
+            deadline = time.monotonic() + 3
+            while time.monotonic() < deadline and copy_bytes.read_bytes() == before_copy:
+                time.sleep(0.05)
+            assert copy_bytes.read_bytes() == before_copy + b"\x03"
+            before_copy = copy_bytes.read_bytes()
             tui_drag()
             deadline = time.monotonic() + 3
             while time.monotonic() < deadline and copy_bytes.stat().st_size <= len(before_copy):
                 time.sleep(0.05)
             assert copy_bytes.stat().st_size > len(before_copy), "TUI mouse input not restored"
+            assert evaluate("delete navigator.clipboard.writeText")
+            time.sleep(0.2)
+            before_shortcut = copy_bytes.read_bytes()
+            tui_drag(shift=True)
+            highlighted = evaluate("document.querySelector('#terminal').termroomGetSelection()")
+            assert "한글" in highlighted
+            assert evaluate(
+                "navigator.clipboard.writeText('before-shift').then(()=>true)",
+                await_promise=True,
+            )
+            press_key("c", "KeyC", 67, modifiers=2)
+            deadline = time.monotonic() + 3
+            while time.monotonic() < deadline:
+                if evaluate("navigator.clipboard.readText()", await_promise=True) == highlighted:
+                    break
+                time.sleep(0.05)
+            else:
+                raise AssertionError("Shift-drag selection was not copied")
+            assert copy_bytes.read_bytes() == before_shortcut
+            assert evaluate("document.querySelector('#terminal-copy-controls').hidden")
+            assert evaluate("""(() => {
+              let deny;
+              navigator.clipboard.writeText = () => new Promise((_, reject) => { deny = reject; });
+              window.rejectPreviousCopy = () => deny(new Error("Late denial"));
+              return true;
+            })()""")
+            press_key("c", "KeyC", 67, modifiers=2)
+            evaluate("""(() => {
+              window.dispatchEvent(new Event('termroom:terminal-switching'));
+              window.rejectPreviousCopy();
+            })()""")
+            assert evaluate("document.querySelector('#terminal-copy-fallback').value") == ""
+            assert evaluate("document.querySelector('#terminal-copy-controls').hidden")
             # Responsive smoke: virtual mobile viewport checks discoverability,
             # but is NOT evidence of a physical touch gesture.
             cdp("Emulation.setDeviceMetricsOverride", {
@@ -1968,7 +2069,35 @@ finally:
             assert metrics["height"] >= 44, metrics
             assert metrics["label"] != "none", metrics
             assert metrics["text"] == "Select", metrics
+            def settled_surface_height() -> int:
+                return evaluate(
+                    """(() => new Promise((resolve) => {
+                        const el = document.querySelector('.terminal-scroll-surface');
+                        let last = -1;
+                        let stable = 0;
+                        const poll = setInterval(() => {
+                            if (el.clientHeight === last) {
+                                stable += 1;
+                            } else {
+                                stable = 0;
+                                last = el.clientHeight;
+                            }
+                            if (stable >= 3) {
+                                clearInterval(poll);
+                                resolve(el.clientHeight);
+                            }
+                        }, 100);
+                        setTimeout(() => {
+                            clearInterval(poll);
+                            resolve(el.clientHeight);
+                        }, 5000);
+                    }))()""",
+                    await_promise=True,
+                )
+
+            height_before = settled_surface_height()
             tui_click("#terminal-copy-mode")
+            assert settled_surface_height() == height_before
             assert evaluate(
                 "!document.querySelector('#terminal-copy-controls').hidden"
             )
@@ -1986,6 +2115,187 @@ finally:
                 "mouse restored; responsive control visible"
             )
 
+    finally:
+        if core:
+            core.close()
+        app.state.terminals._run_tmux(
+            "kill-session", "-t", str(workspace["tmux_session"]), check=False,
+        )
+
+@pytest.mark.skipif(
+    shutil.which("tmux") is None or shutil.which("google-chrome") is None,
+    reason="Real tmux and Google Chrome are required",
+)
+def test_second_browser_stays_view_only_until_explicit_terminal_activation(
+    tmp_path: Path,
+) -> None:
+    """Opening a phone-sized viewer must not discard the desktop's next input."""
+    from termroom.app import create_app
+    from termroom.config import Settings
+
+    project_root = tmp_path / "projects"
+    (project_root / "project").mkdir(parents=True)
+    settings = Settings.create(
+        project_root,
+        state_dir=tmp_path / "state",
+        login_password="isolated-multi-device-password",
+        access_token="isolated-multi-device-token",
+        default_locale="en",
+    )
+    app = create_app(settings)
+    workspace = app.state.workspaces.open("project")
+    terminal = app.state.terminals.ensure_workspace(workspace)[0]
+    target = f"{workspace['tmux_session']}:{terminal['tmux_window']}"
+    receiver_script = tmp_path / "multi_device_receiver.py"
+    receiver_output = tmp_path / "multi_device_receiver.bin"
+    receiver_script.write_text(
+        "import os, select, sys, termios, time, tty\n"
+        "fd = sys.stdin.fileno()\n"
+        "old = termios.tcgetattr(fd)\n"
+        "tty.setraw(fd)\n"
+        "try:\n"
+        "    print('MULTI_DEVICE_READY', flush=True)\n"
+        "    data = bytearray()\n"
+        "    deadline = time.monotonic() + 15\n"
+        "    while time.monotonic() < deadline and b'B-EXPLICIT' not in data:\n"
+        "        ready, _, _ = select.select([fd], [], [], 0.1)\n"
+        "        if ready: data.extend(os.read(fd, 4096))\n"
+        "    with open(sys.argv[1], 'wb') as output: output.write(data)\n"
+        "finally:\n"
+        "    termios.tcsetattr(fd, termios.TCSANOW, old)\n",
+        encoding="utf-8",
+    )
+
+    core: IsolatedCore | None = None
+    try:
+        app.state.terminals._run_tmux(
+            "send-keys", "-l", "-t", target,
+            f"python3 -u {shlex.quote(str(receiver_script))} "
+            f"{shlex.quote(str(receiver_output))}",
+        )
+        app.state.terminals._run_tmux("send-keys", "-t", target, "Enter")
+        deadline = time.monotonic() + 5
+        while time.monotonic() < deadline:
+            if "MULTI_DEVICE_READY" in app.state.terminals._run_tmux(
+                "capture-pane", "-p", "-t", target,
+            ).stdout:
+                break
+            time.sleep(0.05)
+        else:
+            raise AssertionError("Multi-device PTY receiver did not start")
+
+        core = start_isolated_core(app)
+        cookies: list[str] = []
+        for _ in range(2):
+            with httpx.Client(base_url=core.base_url) as login:
+                response = login.post(
+                    "/login", data={"password": "isolated-multi-device-password"},
+                )
+                assert response.status_code == 303
+                cookie = login.cookies.get("termroom_session")
+                assert cookie
+                cookies.append(cookie)
+        assert cookies[0] != cookies[1]
+        url = (
+            f"{core.base_url}/w/{workspace['id']}/terminal"
+            f"?terminal={terminal['id']}"
+        )
+
+        with open_chrome_page(tmp_path / "desktop-profile") as desktop, open_chrome_page(
+            tmp_path / "phone-profile"
+        ) as phone:
+            desktop_cdp, desktop_evaluate = desktop.cdp, desktop.evaluate
+            phone_cdp, phone_evaluate = phone.cdp, phone.evaluate
+            for cdp, cookie in ((desktop_cdp, cookies[0]), (phone_cdp, cookies[1])):
+                cdp("Page.enable")
+                cdp("Runtime.enable")
+                cdp("Network.enable")
+                assert cdp("Network.setCookie", {
+                    "name": "termroom_session", "value": cookie,
+                    "url": f"{core.base_url}/", "httpOnly": True,
+                })["success"]
+
+            desktop_cdp("Page.bringToFront")
+            desktop_cdp("Emulation.setDeviceMetricsOverride", {
+                "width": 1440, "height": 900, "deviceScaleFactor": 1, "mobile": False,
+            })
+            desktop_cdp("Page.navigate", {"url": url})
+            deadline = time.monotonic() + 15
+            while time.monotonic() < deadline:
+                if desktop_evaluate(
+                    "document.querySelector('#terminal')?.dataset.terminalReady === 'true' "
+                    "&& document.querySelector('#terminal')?.termroomControlsInput === true"
+                ):
+                    break
+                time.sleep(0.05)
+            else:
+                raise AssertionError("Desktop Terminal never became the initial input owner")
+            initial_owner = app.state.terminals.control.control_state(
+                terminal["id"], "observer"
+            )["controller_client_id"]
+
+            phone_cdp("Page.bringToFront")
+            phone_cdp("Emulation.setDeviceMetricsOverride", {
+                "width": 390, "height": 844, "deviceScaleFactor": 1, "mobile": True,
+            })
+            phone_cdp("Page.navigate", {"url": url})
+            deadline = time.monotonic() + 15
+            while time.monotonic() < deadline:
+                if phone_evaluate(
+                    "document.querySelector('#terminal')?.dataset.terminalReady === 'true'"
+                ):
+                    break
+                time.sleep(0.05)
+            else:
+                raise AssertionError("Phone-sized Terminal viewer did not become ready")
+            time.sleep(3.0)
+            assert phone_evaluate(
+                "document.querySelector('#terminal').termroomControlsInput"
+            ) is False
+            assert "Click the terminal to type" in phone_evaluate(
+                "document.querySelector('#terminal-status .terminal-status-label').textContent"
+            )
+            assert app.state.terminals.control.control_state(
+                terminal["id"], "observer"
+            )["controller_client_id"] == initial_owner
+
+            desktop_cdp("Page.bringToFront")
+            desktop_cdp("Input.insertText", {"text": "A-STILL-OWNS"})
+            time.sleep(0.2)
+            assert app.state.terminals.control.control_state(
+                terminal["id"], "observer"
+            )["controller_client_id"] == initial_owner
+
+            point = phone_evaluate("""(() => {
+              const rect = document.querySelector('#terminal').getBoundingClientRect();
+              return { x: rect.left + 30, y: rect.top + 30 };
+            })()""")
+            phone_cdp("Page.bringToFront")
+            for kind in ("mousePressed", "mouseReleased"):
+                phone_cdp("Input.dispatchMouseEvent", {
+                    "type": kind, "x": point["x"], "y": point["y"],
+                    "button": "left", "clickCount": 1,
+                })
+            deadline = time.monotonic() + 8
+            while time.monotonic() < deadline:
+                if phone_evaluate(
+                    "document.querySelector('#terminal').termroomControlsInput"
+                ) is True:
+                    break
+                time.sleep(0.05)
+            else:
+                raise AssertionError("Explicit phone Terminal activation did not take control")
+            phone_cdp("Input.insertText", {"text": "B-EXPLICIT"})
+
+            deadline = time.monotonic() + 5
+            while time.monotonic() < deadline and not receiver_output.exists():
+                time.sleep(0.05)
+            assert receiver_output.exists()
+            raw = receiver_output.read_bytes()
+            assert raw == b"A-STILL-OWNSB-EXPLICIT"
+            assert app.state.terminals.control.control_state(
+                terminal["id"], "observer"
+            )["controller_client_id"] != initial_owner
     finally:
         if core:
             core.close()

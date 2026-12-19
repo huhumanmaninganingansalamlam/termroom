@@ -3,7 +3,8 @@
   const terminalHost = document.querySelector("#terminal");
   const selectionOwnership = window.TermroomSelectionOwnership;
   if (!outputLink || !terminalHost || !selectionOwnership) return;
-  const tr = (key) => window.TermroomT?.(key) || key;
+  const tr = (key) =>
+    window.TermroomT?.(key) || window.TermroomI18n?.[key] || key;
   const mobileViewport = window.matchMedia("(max-width: 1023px), (pointer: coarse)");
   const SCROLL_BOTTOM_EPSILON_PX = 3;
   const TOUCH_DISTANCE_PX = 24;

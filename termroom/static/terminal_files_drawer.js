@@ -18,6 +18,50 @@
     const locationLabel = terminalFilesDrawer.querySelector("[data-terminal-files-location]");
     const pagination = terminalFilesDrawer.querySelector("[data-terminal-files-pagination]");
     const queryInput = terminalFilesDrawer.querySelector("#terminal-files-drawer-query");
+    const previewNode = terminalFilesDrawer.querySelector("[data-terminal-files-preview]");
+    const previewFrame = terminalFilesDrawer.querySelector("[data-terminal-files-preview-frame]");
+    const previewBack = terminalFilesDrawer.querySelector("[data-terminal-files-preview-back]");
+    const previewFull = terminalFilesDrawer.querySelector("[data-terminal-files-preview-full]");
+    const previewCopyPath = terminalFilesDrawer.querySelector("[data-terminal-files-copy-path]");
+    const previewInsertPath = terminalFilesDrawer.querySelector("[data-terminal-files-insert-path]");
+
+    // The preview reuses the existing bounded /view rendering inside the
+    // drawer overlay: no second viewer, no PTY bytes, no terminal resize.
+    const showPreview = (target, name) => {
+      previewFrame.src = target.href;
+      previewFrame.title = name;
+      previewFull.href = target.href;
+      // The shared transfer actions act on this verified path only.
+      const pathPart = target.pathname.slice(workspaceBase.length + "/view/".length);
+      let decoded = pathPart;
+      try {
+        decoded = decodeURIComponent(pathPart);
+      } catch {
+        decoded = pathPart;
+      }
+      previewCopyPath?.setAttribute("data-terminal-transfer-path", decoded);
+      previewInsertPath?.setAttribute("data-terminal-transfer-path", decoded);
+      previewNode.hidden = false;
+      terminalFilesDrawer.dataset.previewing = "1";
+      previewBack.focus();
+    };
+    const hidePreview = () => {
+      previewFrame.src = "about:blank";
+      previewNode.hidden = true;
+      previewCopyPath?.removeAttribute("data-terminal-transfer-path");
+      previewInsertPath?.removeAttribute("data-terminal-transfer-path");
+      delete terminalFilesDrawer.dataset.previewing;
+    };
+    previewBack.addEventListener("click", hidePreview);
+    terminalFilesDrawer.addEventListener("close", hidePreview);
+    // Output links (terminal_links.js) reuse this drawer overlay: open the
+    // drawer on demand and show the same bounded /view preview.
+    terminalFilesDrawer.termroomOpenPreviewAt = (href, name) => {
+      const target = new URL(href, window.location.href);
+      if (!target.pathname.startsWith(workspaceBase + "/view/")) return;
+      if (!terminalFilesDrawer.open) terminalFilesDrawer.showModal();
+      showPreview(target, name);
+    };
     const searchForm = terminalFilesDrawer.querySelector("[data-terminal-files-search]");
     const closeButton = terminalFilesDrawer.querySelector("[data-terminal-files-close]");
     const retryButton = terminalFilesDrawer.querySelector("[data-terminal-files-retry]");
@@ -72,15 +116,21 @@
             void loadFiles(target.searchParams.get("path") || ".", "", 1);
           });
         } else {
+          // The same click previews beside the Terminal; the head anchor
+          // and middle-click still reach the full authenticated view.
           link.target = "_blank";
           link.rel = "noopener";
           link.setAttribute(
             "aria-label",
-            name + " (" + terminalFilesDrawer.dataset.newTabLabel + ")",
+            name + " (" + terminalFilesDrawer.dataset.previewLabel + ")",
           );
           const hint = document.createElement("small");
-          hint.textContent = terminalFilesDrawer.dataset.newTabLabel;
+          hint.textContent = terminalFilesDrawer.dataset.previewLabel;
           link.appendChild(hint);
+          link.addEventListener("click", (event) => {
+            event.preventDefault();
+            showPreview(target, name);
+          });
         }
         item.appendChild(link);
         fragment.appendChild(item);
