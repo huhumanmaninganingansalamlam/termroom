@@ -691,7 +691,6 @@ async def test_two_idle_local_pty_readers_leave_shared_executor_available(
         for index, socket in enumerate(sockets):
             bridges.append(asyncio.create_task(manager.bridge(socket, workspace, terminal)))
             await asyncio.wait_for(idle[index].wait(), 3)
-        counts = [len(s.text) for s in sockets]
         readers = {
             task
             for task in asyncio.all_tasks()
@@ -707,8 +706,14 @@ async def test_two_idle_local_pty_readers_leave_shared_executor_available(
             heartbeat = asyncio.Event()
             loop.call_soon(heartbeat.set)
             jobs = [
-                asyncio.create_task(asyncio.to_thread(lambda: "sentinel")),
-                asyncio.create_task(asyncio.to_thread(manager.current_pane_mode, workspace, terminal)),
+                asyncio.create_task(
+                    asyncio.to_thread(lambda: "sentinel")
+                ),
+                asyncio.create_task(
+                    asyncio.to_thread(
+                        manager.current_pane_mode, workspace, terminal
+                    )
+                ),
             ]
             await asyncio.wait_for(heartbeat.wait(), 0.5)
             started = time.monotonic()
