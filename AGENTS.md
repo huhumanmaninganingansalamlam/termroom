@@ -65,10 +65,10 @@ See [CONTRIBUTING](CONTRIBUTING.md) for setup and
 ## Task ownership
 
 Canonical task records and the work board live in the **parent private
-workspace**, under ../docs/tasks/, operated with ../scripts/repoctl from
-the parent root. They are not GitHub/Gitea issue forms, and this repository
-does not need a second task-template system. Source commits, Task completion,
-release publication and actual deployment are separate evidence states.
+workspace**, under `../docs/tasks/`. From the parent root, use the shared
+`../../git/repoctl/scripts/repoctl --workspace-root .` command. They are not
+GitHub/Gitea issue forms, and this repository does not need a second task-template
+system. Source commits, Task completion, release publication and actual deployment are separate evidence states.
 Historical prototype fixtures in
 [terminal-first design review](docs/prototypes/terminal-first/README.md)
 are not running product code.

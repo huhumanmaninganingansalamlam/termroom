@@ -9,6 +9,47 @@
   };
   window.TermroomT = tr;
 
+  // The fixed mobile header reserves its band with --topbar-height so a
+  // wrapped row never floats over the tools; measure the row itself so a
+  // single-row header does not leave the reserve empty.
+  const headerNode = document.querySelector(".workspace-header");
+  const headerRowNode = headerNode?.querySelector(".workspace-project-row");
+  const syncTopbarHeight = () => {
+    if (!headerNode?.getClientRects().length) return;
+    // The row can be display:contents on phones, so fall back to the header
+    // children and measure the span the grid items actually occupy.
+    const spans = (node) => {
+      const out = [];
+      for (const child of node.children) {
+        if (getComputedStyle(child).display === "contents") {
+          out.push(...spans(child));
+          continue;
+        }
+        const rect = child.getBoundingClientRect();
+        if (rect.height) out.push(rect);
+      }
+      return out;
+    };
+    const scope = headerRowNode?.getClientRects().length
+      ? headerRowNode
+      : headerNode;
+    let top = Infinity;
+    let bottom = -Infinity;
+    for (const rect of spans(scope)) {
+      top = Math.min(top, rect.top);
+      bottom = Math.max(bottom, rect.bottom);
+    }
+    if (bottom <= top) return;
+    document.documentElement.style.setProperty(
+      "--topbar-height",
+      `${Math.max(56, Math.ceil(bottom - top))}px`
+    );
+  };
+  if (headerNode) {
+    syncTopbarHeight();
+    new ResizeObserver(syncTopbarHeight).observe(headerNode);
+  }
+
   const THEME_STORAGE_KEY = "termroom.theme";
   const themeMedia = window.matchMedia?.("(prefers-color-scheme: light)");
   const readSavedTheme = () => {
@@ -472,10 +513,17 @@
       dot.hidden = !unread;
     });
   };
-  const terminalActivityRequestedWorkspaceIds = () =>
-    [...terminalActivityScopeWorkspaceIds].filter(
+  const terminalActivityRequestedWorkspaceIds = () => {
+    const ids = [...terminalActivityScopeWorkspaceIds].filter(
       (workspaceId) => terminalActivityWorkspaceNeedsRefresh.get(workspaceId) !== false,
     );
+    // The page's own Workspace stays on the interval tick: a background
+    // Terminal can start output with no local signal, and its unread marker
+    // must still arrive while the person watches another tab.
+    const pageWorkspaceId = String(workspaceTerminalActivity?.dataset?.workspaceId || "");
+    if (pageWorkspaceId && !ids.includes(pageWorkspaceId)) ids.push(pageWorkspaceId);
+    return ids;
+  };
   const markTerminalActivityWorkspaceForRefresh = (workspaceId) => {
     const normalized = String(workspaceId || "");
     if (!normalized || !terminalActivityScopeWorkspaceIds.has(normalized)) return false;

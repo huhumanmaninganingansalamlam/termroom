@@ -2461,6 +2461,15 @@ class TerminalManager:
             # Mouse policy belongs to this disposable browser client, not the
             # original Workspace session or the user's global tmux defaults.
             run_tmux("set-option", "-t", view_session, "mouse", "on")
+            # The browser client declares hyperlink support so a pane printing
+            # OSC 8 keeps its links for the person instead of tmux stripping
+            # them on the way out.
+            run_tmux(
+                "set-option", "-s", "terminal-features",
+                "xterm*:hyperlinks,screen*:hyperlinks,"
+                "tmux-256color:hyperlinks",
+                check=False,
+            )
             selected = run_tmux(
                 "select-window",
                 "-t",

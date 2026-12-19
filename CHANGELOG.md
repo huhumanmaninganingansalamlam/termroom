@@ -2,6 +2,45 @@
 
 All notable changes to Termroom are documented in this file.
 
+## [0.4.26] - 2026-12-19
+
+### Added
+
+- Bounded Terminal find over the live xterm buffer, verified output links
+  beside the Terminal and explicit transfer controls: upload with the existing
+  conflict check and confirmed-path copy or insert into the command draft.
+- Server-terminal actions inside each /open computer card: the hit area keeps
+  the original row and an action zone carries server terminal and connection
+  settings, on desktop beside the row and on phones as a card footer.
+- OpenBao-signed release approval: `scripts/release_signing.py` challenges,
+  signs and verifies a reviewed candidate, with `docs/release-signing.md`
+  recording the host, pin and publish procedure.
+- Terminal input reachability for keyboards: Alt+F10 focus handoff and the
+  skip-terminal-input control, documented in the mobile Terminal contract.
+
+### Fixed
+
+- The fixed mobile header reserves the height it actually measures, so a
+  single-row header no longer floats over an empty two-row band, and copy
+  controls sync when selection mode changes even with an empty selection.
+- Restored the desktop workspace header nesting a leftover span closed early,
+  and rolled back the Quick menu slice completely, including saved-state
+  cleanup and locale parity.
+- Determinized the real-browser stages: cancel re-finds the live button and
+  presses Enter only while it owns focus, mobile taps uncovered points with
+  retry, and ready stages re-navigate once inside a bounded window.
+- Hold paramiko below 5.1 on the 5.0.1 SHA-1 removal and AgentKey fixes until
+  its optional ML-KEM import path is proven in FIPS environments.
+
+### Changed
+
+- Design tokens: cards and panels carry a 16px radius and theme-aware
+  elevation shadows, buttons a 40px minimum height, page headings a larger
+  hero scale, and cards settle in with a staggered rise that honors
+  prefers-reduced-motion.
+- TermroomT shares one translation helper across templates and controllers,
+  and controllers share their instances across every placement of a control.
+
 ## [0.4.25] - 2026-11-24
 
 ### Added

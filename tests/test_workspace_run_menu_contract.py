@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 from pathlib import Path
 
 import httpx
@@ -176,7 +177,13 @@ def test_terminal_first_rail_utility_actions_are_real_and_named() -> None:
     assert '{{ t(workspace_kind_label) }}' in terminal
     assert ".terminal-page .terminal-rail-utilities .user-menu-popover" in css
     assert ".terminal-page .workspace-sidebar-usage-menu .workspace-usage-popover" in css
-    assert "<iframe" not in shell
+    # The rail itself stays real actions: the only approved iframe viewer is
+    # the Files drawer's bounded preview beside the Terminal.
+    rail = shell[shell.index('class="terminal-rail-utilities"'):]
+    rail = rail[: rail.index("{% endif %}")]
+    assert "<iframe" not in rail
+    assert shell.count("<iframe") == 1
+    assert shell.index("<iframe") > shell.index("data-terminal-files-drawer")
     assert "<iframe" not in terminal
 
 
@@ -258,6 +265,45 @@ async def test_terminal_files_drawer_fetch_does_not_change_last_open_tab(
         full_files = await client.get(f"/w/{wid}/files")
         assert full_files.status_code == 200
         assert app.state.store.get_workspace(wid)["last_tab"] == "files"
+
+
+def test_run_menu_summarizes_saved_commands_and_the_computer() -> None:
+    template = (ROOT / "termroom/templates/workspace_base.html").read_text(
+        encoding="utf-8"
+    )
+
+    # The closed summary carries the saved-command count so a person can find
+    # existing Quick Commands without opening the menu first.
+    assert "{% set run_command_count = workspace_commands | length %}" in template
+    assert (
+        '<span>{{ t(\'workspace.run.open\') }}'
+        "{% if run_command_count %} · {{ run_command_count }}{% endif %}</span>"
+    ) in template
+    assert (
+        'aria-label="{{ t(\'workspace.run.open\') }}'
+        "{% if run_command_count %} · {{ run_command_count }}{% endif %}\""
+    ) in template
+    # The open menu names the computer the commands run on before launch.
+    assert (
+        "<small>{{ workspace.connection_label or t('home.this_computer') }}"
+        " · {{ t('workspace.run.copy') }}</small>"
+    ) in template
+
+
+def test_unread_and_rejection_messages_say_what_they_mean() -> None:
+    en = json.loads((ROOT / "termroom/locales/en.json").read_text(encoding="utf-8"))
+    ko = json.loads((ROOT / "termroom/locales/ko.json").read_text(encoding="utf-8"))
+
+    # The unread marker says "new output here", not the Activity page's name.
+    assert en["terminal.activity.new_output"] == "New output"
+    assert ko["terminal.activity.new_output"] == "새 출력"
+    assert en["terminal.activity.new_output"] != en["activity.heading"]
+    assert ko["terminal.activity.new_output"] != ko["activity.heading"]
+    # A rejected connection states the failure and its existing next action.
+    assert "rejected" in en["terminal.status.rejected"]
+    assert "reopen" in en["terminal.status.rejected"]
+    assert "거부" in ko["terminal.status.rejected"]
+    assert "다시" in ko["terminal.status.rejected"]
 
 
 def test_terminal_files_drawer_touch_targets_are_large_enough() -> None:

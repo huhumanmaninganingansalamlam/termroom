@@ -499,6 +499,22 @@ def _content_security_policy(nonce: str) -> str:
     )
 
 
+
+def _safe_local_destination(value: object, *, default: str = "/") -> str:
+    candidate = str(value or "")
+    parsed = urlparse(candidate)
+    if (
+        candidate.startswith("/")
+        and not candidate.startswith("//")
+        and "\\" not in candidate
+        and not parsed.scheme
+        and not parsed.netloc
+        and all(ord(character) >= 32 and ord(character) != 127 for character in candidate)
+    ):
+        return candidate
+    return default
+
+
 def create_app(settings: Settings) -> FastAPI:
     # Credential management and bearer calls require HTTPS except for direct loopback.
     # A private network without TLS is not sufficient for a reusable bearer secret.
@@ -1013,6 +1029,10 @@ def create_app(settings: Settings) -> FastAPI:
         session = auth.request_session(request)
         if not session:
             locale = locale_from_request(request)
+            next_path = request.url.path
+            if request.url.query:
+                next_path = f"{next_path}?{request.url.query}"
+            next_path = _safe_local_destination(next_path)
             return templates.TemplateResponse(
                 request=request,
                 name="login.html",
@@ -1020,6 +1040,7 @@ def create_app(settings: Settings) -> FastAPI:
                     settings,
                     title=translate(locale, "title.login"),
                     error=None,
+                    next_path=next_path,
                 ),
                 status_code=401,
                 headers={"Cache-Control": "no-store"},
@@ -1198,16 +1219,7 @@ def create_app(settings: Settings) -> FastAPI:
         requested = locale.lower().split("-", 1)[0]
         if requested not in SUPPORTED_LOCALES:
             raise HTTPException(status_code=404, detail="Unsupported locale")
-        next_parts = urlparse(next)
-        destination = (
-            next
-            if next.startswith("/")
-            and not next.startswith("//")
-            and "\\" not in next
-            and not next_parts.scheme
-            and not next_parts.netloc
-            else "/"
-        )
+        destination = _safe_local_destination(next)
         response = RedirectResponse(destination, status_code=303)
         response.set_cookie(
             LOCALE_COOKIE,
@@ -1222,6 +1234,7 @@ def create_app(settings: Settings) -> FastAPI:
     @app.get("/login", response_class=HTMLResponse)
     async def login_page(request: Request) -> HTMLResponse:
         locale = locale_from_request(request)
+        next_path = _safe_local_destination(request.query_params.get("next"))
         return templates.TemplateResponse(
             request=request,
             name="login.html",
@@ -1229,6 +1242,7 @@ def create_app(settings: Settings) -> FastAPI:
                 settings,
                 title=translate(locale, "title.login"),
                 error=None,
+                next_path=next_path,
             ),
         )
 
@@ -1237,6 +1251,7 @@ def create_app(settings: Settings) -> FastAPI:
         locale = locale_from_request(request)
         form = await request.form()
         supplied = str(form.get("password", ""))
+        next_path = _safe_local_destination(form.get("next"))
         remote_key = request.client.host if request.client else "unknown"
         try:
             token = auth.login(supplied, remote_key=remote_key)
@@ -1248,6 +1263,7 @@ def create_app(settings: Settings) -> FastAPI:
                     settings,
                     title=translate(locale, "title.login"),
                     error=translate(locale, "login.rate_limited"),
+                    next_path=next_path,
                 ),
                 status_code=429,
                 headers={"Retry-After": "60"},
@@ -1260,10 +1276,11 @@ def create_app(settings: Settings) -> FastAPI:
                     settings,
                     title=translate(locale, "title.login"),
                     error=translate(locale, "login.invalid"),
+                    next_path=next_path,
                 ),
                 status_code=401,
             )
-        response = RedirectResponse("/", status_code=303)
+        response = RedirectResponse(next_path, status_code=303)
         auth.set_session_cookie(response, token)
         return response
 
@@ -3803,6 +3820,7 @@ def create_app(settings: Settings) -> FastAPI:
                 terminals=terminal_list,
                 terminal=selected,
                 commands=store.list_commands(workspace_id),
+                max_upload_bytes=settings.max_upload_bytes,
                 file_run=selected_file_run,
                 error=terminal_error,
                 terminal_connection_error=terminal_connection_error,
@@ -4158,6 +4176,7 @@ def create_app(settings: Settings) -> FastAPI:
         file_path: str,
         mode: str = "head",
         offset: int = 0,
+        line: int = 0,
     ) -> HTMLResponse:
         locale = locale_from_request(request)
         workspace = _require_workspace(workspaces, workspace_id)
@@ -4211,6 +4230,13 @@ def create_app(settings: Settings) -> FastAPI:
             preview_previous_offset = max(0, preview.offset - settings.max_preview_bytes)
             preview_next_offset = min(preview.size, preview.offset + preview.bytes_read)
 
+        view_line = 0
+        line_outside = False
+        if preview is not None and kind in {"text", "json", "csv"} and line > 0:
+            rendered = json_content if json_content is not None else preview.content
+            view_line = line
+            line_outside = line > rendered.count("\n") + 1
+
         store.touch_workspace(workspace_id, tab="files")
         return templates.TemplateResponse(
             request=request,
@@ -4237,6 +4263,8 @@ def create_app(settings: Settings) -> FastAPI:
                 sensitive_file=sensitive_file,
                 preview_previous_offset=preview_previous_offset,
                 preview_next_offset=preview_next_offset,
+                view_line=view_line,
+                line_outside=line_outside,
                 can_edit=(
                     kind in {"text", "json", "csv"}
                     and entry.size <= settings.max_edit_bytes

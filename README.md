@@ -120,6 +120,16 @@ termroom .
 - Browser-local terminal font-size settings.
 - Search and copy existing `tmux` scrollback.
 
+If an app handles your drag, use **Select text**, drag, then **Copy selection**
+or Ctrl+C / ⌘C. Use **Copy visible screen** on touch devices. Exit with Esc
+or **Exit selection**. In a live terminal, Ctrl+C interrupts when no text is
+selected. On Linux you can also Shift-drag, then press Ctrl+C.
+
+Opening the same Terminal on another device starts as a view-only connection while
+an existing browser owns input. Click or tap inside the Terminal when you actually
+want that device to type; the status line shows when the page is view-only. A temporary
+network reconnect restores input to the browser that owned it before the interruption.
+
 ### Files
 
 - Browse and search project folders.
@@ -477,8 +487,9 @@ and removes `TERMROOM_PASSWORD` from the Core process environment after loading 
 
 Versioned release images are published to GHCR after the matching PyPI release succeeds. The
 image itself installs that exact `termroom` version from PyPI, so the Python package and
-container release stay aligned. Docker-only fixes may update `latest` from `main` without
-overwriting immutable version tags or publishing a new Python package.
+container release stay aligned. Tags build candidates. [Release approval](docs/release-signing.md)
+verifies the signed package hashes before publishing. Docker-only fixes can update
+`latest` from an approved `main` commit without replacing version tags or publishing Python.
 
 To run the published image:
 

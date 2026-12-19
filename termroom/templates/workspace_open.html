@@ -28,25 +28,36 @@
   {% endif %}
   {% for computer in computers %}
   {% set remote_status = remote_statuses.get(computer.id) %}
-  <a class="open-computer-card" href="/open/{{ computer.id }}">
-    <span class="computer-icon remote" aria-hidden="true"></span>
-    <span class="open-computer-main">
-      <strong title="{{ computer.name }}">{{ computer.name }}</strong>
-      {% if computer.connection_method == 'ssh' %}
-      <small title="{{ computer.username }}@{{ computer.host }}{% if computer.port != 22 %}:{{ computer.port }}{% endif %}">{{ computer.username }}@{{ computer.host }}{% if computer.port != 22 %}:{{ computer.port }}{% endif %}</small>
-      {% else %}
-      <small>Termroom Node</small>
-      {% endif %}
-    </span>
-    <span class="open-computer-meta remote-connection-meta">
-      <span class="state-chip remote {{ remote_status.state }}">
-        <span class="status-dot" aria-hidden="true"></span>
-        {{ remote_status.label }}
+  <div class="open-computer-card open-computer-row">
+    <a class="open-computer-hit" href="/open/{{ computer.id }}">
+      <span class="computer-icon remote" aria-hidden="true"></span>
+      <span class="open-computer-main">
+        <strong title="{{ computer.name }}">{{ computer.name }}</strong>
+        {% if computer.connection_method == 'ssh' %}
+        <small title="{{ computer.username }}@{{ computer.host }}{% if computer.port != 22 %}:{{ computer.port }}{% endif %}">{{ computer.username }}@{{ computer.host }}{% if computer.port != 22 %}:{{ computer.port }}{% endif %}</small>
+        {% else %}
+        <small>Termroom Node</small>
+        {% endif %}
       </span>
-      <small>{% if remote_status.last_success_label %}{{ t('remote.last_success', time=remote_status.last_success_label) }}{% else %}{{ t('open.workspace_count', count=workspace_counts.get(computer.id, 0)) }}{% endif %}</small>
+      <span class="open-computer-meta remote-connection-meta">
+        <span class="state-chip remote {{ remote_status.state }}">
+          <span class="status-dot" aria-hidden="true"></span>
+          {{ remote_status.label }}
+        </span>
+        <small>{% if remote_status.last_success_label %}{{ t('remote.last_success', time=remote_status.last_success_label) }}{% else %}{{ t('open.workspace_count', count=workspace_counts.get(computer.id, 0)) }}{% endif %}</small>
+      </span>
+      <span class="row-arrow" aria-hidden="true">→</span>
+    </a>
+    <span class="open-computer-actions">
+      {% if computer.connection_method == 'ssh' %}
+      <form method="post" action="/computers/{{ computer.id }}/server-terminal">
+        <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+        <button class="primary-button" type="submit">{{ t('server_terminal.open') }}</button>
+      </form>
+      {% endif %}
+      <a class="secondary-button" href="/computers/{{ computer.id }}">{{ t('server_terminal.settings') }}</a>
     </span>
-    <span class="row-arrow" aria-hidden="true">→</span>
-  </a>
+  </div>
   {% endfor %}
 </section>
 

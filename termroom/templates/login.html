@@ -7,6 +7,7 @@
   <p class="muted">{{ t('login.copy') }}</p>
   {% if error %}<p class="notice error">{{ error }}</p>{% endif %}
   <form method="post" action="/login" class="stack-form">
+    <input name="next" type="hidden" value="{{ next_path or '/' }}">
     <label>
       <span>{{ t('login.password') }}</span>
       <input name="password" type="password" autocomplete="current-password" required autofocus>

@@ -61,6 +61,83 @@ async def test_password_login_creates_authenticated_browser_session(
 
 
 @pytest.mark.asyncio
+async def test_login_returns_to_the_requested_local_page(tmp_path: Path) -> None:
+    root = tmp_path / "root"
+    root.mkdir()
+    settings = Settings.create(
+        root,
+        state_dir=tmp_path / "state",
+        access_token="internal-secret",
+        login_password="correct-password",
+    )
+    app = create_app(settings)
+    transport = httpx.ASGITransport(app=app, raise_app_exceptions=False)
+    destination = "/w/workspace-id/terminal?terminal=terminal-id&panel=files"
+
+    async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as client:
+        protected = await client.get(destination, follow_redirects=False)
+        assert protected.status_code == 401
+        assert (
+            'name="next" type="hidden" '
+            'value="/w/workspace-id/terminal?terminal=terminal-id&amp;panel=files"'
+        ) in protected.text
+
+        wrong = await client.post(
+            "/login",
+            data={"password": "wrong-password", "next": destination},
+            follow_redirects=False,
+        )
+        assert wrong.status_code == 401
+        assert (
+            'name="next" type="hidden" '
+            'value="/w/workspace-id/terminal?terminal=terminal-id&amp;panel=files"'
+        ) in wrong.text
+
+        login = await client.post(
+            "/login",
+            data={"password": "correct-password", "next": destination},
+            follow_redirects=False,
+        )
+        assert login.status_code == 303
+        assert login.headers["location"] == destination
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "destination",
+    [
+        "https://evil.example/path",
+        "//evil.example/path",
+        "/\\evil.example/path",
+        "relative/path",
+        "/evil",
+        "",
+    ],
+)
+async def test_login_rejects_external_or_malformed_return_destinations(
+    tmp_path: Path, destination: str
+) -> None:
+    root = tmp_path / "root"
+    root.mkdir()
+    settings = Settings.create(
+        root,
+        state_dir=tmp_path / "state",
+        access_token="internal-secret",
+        login_password="correct-password",
+    )
+    transport = httpx.ASGITransport(app=create_app(settings), raise_app_exceptions=False)
+
+    async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as client:
+        login = await client.post(
+            "/login",
+            data={"password": "correct-password", "next": destination},
+            follow_redirects=False,
+        )
+        assert login.status_code == 303
+        assert login.headers["location"] == "/"
+
+
+@pytest.mark.asyncio
 async def test_each_browser_gets_a_different_signed_session(tmp_path: Path) -> None:
     root = tmp_path / "root"
     root.mkdir()

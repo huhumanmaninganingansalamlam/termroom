@@ -217,10 +217,89 @@ def test_template_static_asset_versions_match_file_hashes() -> None:
     assert fixed_versions["vendor/addon-unicode11.js"] == {XTERM_UNICODE11_VERSION}
 
 
+def test_translation_bootstrap_precedes_early_page_modules() -> None:
+    templates_dir = VENDOR_DIR.parents[1] / "templates"
+    base = (templates_dir / "base.html").read_text(encoding="utf-8")
+    terminal = (templates_dir / "terminal.html").read_text(encoding="utf-8")
+
+    messages = base.index("window.TermroomI18n =")
+    translator = base.index("window.TermroomT =")
+    extra_head = base.index("{% block extra_head %}")
+    app_runtime = base.index("static_url(request, 'app.js')")
+    assert messages < translator < extra_head < app_runtime
+    assert "text.replaceAll(`{${name}}`, String(value))" in base
+
+    # Terminal modules execute before deferred app.js. They must all see the
+    # synchronous inline translator, not depend on the later app runtime.
+    for asset in (
+        "terminal_copy.js",
+        "terminal.js",
+        "terminal_selection.js",
+        "mobile_scrollback.js",
+        "terminal_files_drawer.js",
+    ):
+        assert asset in terminal
+    app_script = (VENDOR_DIR.parent / "app.js").read_text(encoding="utf-8")
+    assert "window.TermroomT = tr;" in app_script
+
+
+def test_terminal_keyboard_focus_has_a_documented_escape() -> None:
+    script = (VENDOR_DIR.parent / "terminal.js").read_text(encoding="utf-8")
+    template = (VENDOR_DIR.parents[1] / "templates" / "terminal.html").read_text(
+        encoding="utf-8"
+    )
+    styles = (VENDOR_DIR.parent / "app.css").read_text(encoding="utf-8")
+
+    assert 'terminalTextarea.setAttribute("aria-describedby", "terminal-input-help")' in script
+    assert 'terminalTextarea.setAttribute("aria-keyshortcuts", "Alt+F10")' in script
+    assert "term.attachCustomKeyEventHandler" in script
+    assert 'event.key === "F10"' in script and "event.altKey" in script
+    assert "focusTerminalToolbar" in script
+    assert "focusTerminalControlsAfterInput" in script
+    assert 'id="terminal-input-help"' in template
+    assert 'id="terminal-skip-input"' in template
+    assert 'id="terminal-composer"' in template
+    assert "terminal.input_direct_help" in template
+    assert ".terminal-host.terminal-keyboard-focus .terminal-input-help" in styles
+    assert ".terminal-skip-input:focus" in styles
+
+
+def test_terminal_connected_status_meets_normal_text_contrast_in_both_themes() -> None:
+    styles = (VENDOR_DIR.parent / "app.css").read_text(encoding="utf-8")
+
+    def theme_tokens(selector: str) -> dict[str, str]:
+        match = re.search(rf"{re.escape(selector)}\s*\{{(?P<body>.*?)\n\}}", styles, re.S)
+        assert match is not None
+        return dict(re.findall(r"--([\w-]+):\s*(#[0-9a-fA-F]{6});", match.group("body")))
+
+    def luminance(value: str) -> float:
+        channels = [int(value[index:index + 2], 16) / 255 for index in (1, 3, 5)]
+        linear = [
+            channel / 12.92
+            if channel <= 0.03928
+            else ((channel + 0.055) / 1.055) ** 2.4
+            for channel in channels
+        ]
+        return 0.2126 * linear[0] + 0.7152 * linear[1] + 0.0722 * linear[2]
+
+    def contrast(first: str, second: str) -> float:
+        lighter, darker = sorted((luminance(first), luminance(second)), reverse=True)
+        return (lighter + 0.05) / (darker + 0.05)
+
+    assert ".terminal-status.connected" in styles
+    assert "color: var(--green);" in styles
+    assert ".terminal-chrome" in styles and "background: var(--bg-elevated);" in styles
+    for selector in (":root", ':root[data-theme="light"]'):
+        tokens = theme_tokens(selector)
+        assert contrast(tokens["green"], tokens["bg-elevated"]) >= 4.5
+
+
 def test_visible_terminal_rows_have_one_accessible_source() -> None:
     script = (VENDOR_DIR.parent / "terminal.js").read_text()
+    assert 'const TERMINAL_SCREEN_READER_KEY = "termroom.terminal.screen-reader";' in script
+    assert 'window.localStorage.setItem(TERMINAL_SCREEN_READER_KEY' in script
     handler = script[
-        script.index("  term.options.screenReaderMode = false;"):
+        script.index("  const syncAccessibleTerminalRows ="):
         script.index("  const terminalStringCellWidth =")
     ]
     probe = r"""
@@ -232,6 +311,8 @@ const term = {options:{screenReaderMode:false}};
 const host = {querySelector:selector=>selector==='.xterm-rows'
   ? element(rows) : term.options.screenReaderMode ? element(native) : null};
 const tr = key => key;
+const saved = [];
+const saveTerminalScreenReaderMode = value => saved.push(value);
 let change;
 const screenReaderModeToggle = {checked:false,addEventListener:(_,callback)=>change=callback};
 HANDLER
@@ -245,6 +326,7 @@ assert.equal(native.get('aria-label'),'terminal.visible_rows');
 screenReaderModeToggle.checked = false;
 change();
 assert.equal(term.options.screenReaderMode,false);
+assert.deepEqual(saved,[true,false],'screen-reader preference must be saved per browser');
 assert.equal(rows.get('aria-hidden'),'false',
   'turning spoken output off must keep snapshots current');
 """.replace("HANDLER", handler)
@@ -411,12 +493,20 @@ def test_recovered_socket_retires_only_its_page_connection_error() -> None:
             "  let nextTerminalDataIsUserInput"
         )
     ]
+    resume = source[
+        source.index('  document.addEventListener("visibilitychange",') : source.index(
+            '  window.addEventListener("orientationchange",'
+        )
+    ]
     probe = r"""
 const assert = require('node:assert/strict');
 const host = new EventTarget();
 host.dataset = {terminalId:'t',paneModeCapable:'true'};
 let connectionError = true, unrelatedError = true;
-const document = {querySelector(selector) {
+const documentListeners = {};
+const document = {visibilityState:'visible',activeElement:null,body:{},
+ addEventListener(name,callback){documentListeners[name]=callback;},
+ querySelector(selector) {
   if (selector === '[data-terminal-connection-error]') {
     return connectionError ? {remove(){connectionError=false;}} : null;
   }
@@ -431,7 +521,8 @@ const location = {protocol:'https:',host:'fixture.invalid'};
 let socket=null,connectionEpoch=0,reconnectTimer,reconnectDelay=500,reconnectAllowed=true;
 let paneMode=null,paneModeGeneration=null,paneModeRevision=0,isConnected=false,status;
 let initialOutputParsed=false;
-let activationPending=false,programmaticTerminalFocus=false;
+let activationPending=false,reclaimInputAfterReconnect=false,programmaticTerminalFocus=false;
+const connectedStatusMessage=()=> 'terminal.status.connected';
 const reconnectButton = {hidden:true,disabled:false,
  addEventListener(_,callback){this.retry=callback;}};
 const signInLink = {hidden:true};
@@ -448,6 +539,7 @@ const scheduleActivityAcknowledge=()=>{};
 const CustomEvent=class {};
 class WebSocket {
   static CLOSING=2;
+  static CLOSED=3;
   constructor(){this.listeners={};this.readyState=0;}
   addEventListener(name,callback){this.listeners[name]=callback;}
   close(){this.readyState=2;} // TCP close is deliberately withheld.
@@ -455,6 +547,7 @@ class WebSocket {
 }
 MODE_HANDLER
 CONNECT_HANDLER
+RESUME_HANDLERS
 const control = (revision,extra={}) => ({data:new TextEncoder().encode(JSON.stringify({
   kind:'pane_mode',terminal_id:'t',generation:'current',revision,
   alternate:false,mouse_tracking:false,...extra
@@ -506,7 +599,11 @@ assert.equal(reconnectButton.hidden,false);
 assert.equal(reconnectButton.disabled,false);
 recovered.emit('message',control(2));
 assert.equal(isConnected,false,'late output cannot revive the offline generation');
+document.visibilityState='hidden';
 windowListeners.online();
+assert.equal(socket,null,'background network recovery waits without opening a socket');
+document.visibilityState='visible';
+documentListeners.visibilitychange();
 const online=socket;online.emit('open');
 assert.equal(isConnected,false,'network restoration still needs backend readiness');
 online.emit('message',control(1));
@@ -533,7 +630,9 @@ windowListeners.offline();
 assert.equal(openWorkspaceLink.hidden,false,'offline preserves the recovery action');
 connect();
 assert.equal(openWorkspaceLink.hidden,true,'opening another terminal retires the recovery action');
-""".replace("MODE_HANDLER", mode).replace("CONNECT_HANDLER", connect)
+""".replace("MODE_HANDLER", mode).replace("CONNECT_HANDLER", connect).replace(
+        "RESUME_HANDLERS", resume
+    )
     result = subprocess.run(["node", "-e", probe], capture_output=True, text=True)
     assert result.returncode == 0, result.stderr
 
@@ -586,6 +685,8 @@ const commandInput = {value:'',blur(){},focus(){},setSelectionRange(){},
  addEventListener(_,callback){editDraft=callback;},
  dispatchEvent(){editDraft();}};
 const composerComposing = false;
+let terminalCopyModeActive = false;
+let commandStatePersistenceSuppressed = false;
 const receipt = {dataset:{},hidden:true,querySelector(){return this;},textContent:''};
 let reuseDraft;
 const reuseButton = {dataset:{commandReuse:'history draft'},
@@ -645,6 +746,26 @@ assert.equal(Buffer.byteLength(text),19806);
   updateCommandComposer();
   assert.equal(submitButton.disabled, false, 'ready terminal permits explicit submission');
   assert.equal(sent.length, 0, 'becoming ready never replays an unsubmitted draft');
+  terminalCopyModeActive = true;
+  updateCommandComposer();
+  assert.equal(submitButton.disabled, true);
+  submit({preventDefault(){}});
+  assert.equal(receipt.dataset.state, 'selecting');
+  assert.equal(commandUnconfirmed, false);
+  assert.equal(commandInput.value, text);
+  assert.equal(sent.length, 0);
+  terminalCopyModeActive = false;
+  updateCommandComposer();
+  submit({preventDefault(){}});
+  terminalCopyModeActive = true;
+  await new Promise(resolve => term.write('', resolve));
+  assert.equal(receipt.dataset.state, 'selecting', 'blocked before paste is known unsent');
+  assert.equal(commandUnconfirmed, false);
+  assert.equal(sent.length, 0);
+  terminalCopyModeActive = false;
+  updateCommandComposer();
+  assert.equal(commandInput.value, text);
+  assert.equal(sent.length, 0);
   submit({preventDefault(){}});
   await new Promise(resolve => term.write('', resolve));
   assert.equal(sent.length, 1, 'send the explicit command once after initialization');
@@ -867,7 +988,8 @@ const term={buffer:[],write(data,callback){
  reset(){this.buffer=[];},clearSelection(){}};
 const connect=()=>{connections.push(host.dataset.terminalId);connectionEpoch++;
   socket={readyState:1,close(){this.readyState=3;}};};
-const persistCommandDraft=()=>{},restoreCommandDraft=()=>{},updateCommandComposer=()=>{};
+const persistCommandDraft=()=>{},restoreCommandDraft=()=>{},updateCommandComposer=()=>{},
+ restoreCommandComposer=()=>{};
 const scheduleActivityAcknowledge=()=>events.push({type:'ack-scheduled',
  terminalId:host.dataset.terminalId});
 const acceptPaneMode=()=>{},acceptInputControl=()=>{},resetInputControl=()=>{};
@@ -932,8 +1054,9 @@ def test_terminal_presence_poll_does_not_overlap_slow_requests() -> None:
 const assert=require('node:assert/strict');
 let isConnected=true,presenceInitialized=true,lastInputRevision=4,otherInputTimer=77;
 let presenceRequest=null,connectionEpoch=1,launched=0,outstanding=0,maximum=0;
-let controlGeneration=null;
+let controlGeneration=null,lastPresenceCount=1;
 const acceptInputControl=()=>{};
+const connectedStatusMessage=()=> 'terminal.status.connected';
 let failNext=false;
 const urls=[],jsonBodies=[],statusUpdates=[],cleared=[],scheduled=[];
 const host={dataset:{terminalId:'same-terminal',deviceId:'fixture-device'}};
@@ -1422,6 +1545,12 @@ def test_mobile_terminal_more_keys_panel_is_anchored_to_the_viewport() -> None:
     )
 
 
+def test_workspace_usage_summary_has_mobile_sized_touch_target() -> None:
+    stylesheet = (VENDOR_DIR.parents[1] / "static/app.css").read_text(encoding="utf-8")
+    rule = stylesheet.split(".workspace-usage-menu > summary {", 1)[1].split("}", 1)[0]
+    assert "min-height: 44px;" in rule
+
+
 def test_mobile_workspace_usage_popover_is_anchored_to_the_viewport() -> None:
     stylesheet = (VENDOR_DIR.parents[1] / "static/app.css").read_text(encoding="utf-8")
     assert (
@@ -1824,7 +1953,8 @@ assert.equal(send({kind:'input',data:'protocol reply',user_input:false}),false);
 assert.equal(frames.length,0,'an already-focused viewer cannot steal by typing');
 programmaticTerminalFocus=true;claimInputControl();programmaticTerminalFocus=false;
 assert.equal(frames.length,0,'programmatic reconnect focus cannot activate');
-windowListeners.focus();
+documentListeners.pointerdown({target:{closest:selector=>
+  selector === '#terminal-copy-controls' ? false : selector.includes('#terminal')}});
 assert.equal(JSON.parse(frames[0]).kind,'control_claim');
 assert.equal(term.options.disableStdin,false,'first real input is enabled while ACK is pending');
 commandInput.value='original draft';
