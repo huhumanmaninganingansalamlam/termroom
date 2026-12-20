@@ -2,6 +2,39 @@
 
 All notable changes to Termroom are documented in this file.
 
+## [0.4.27] - 2026-12-20
+
+### Added
+
+- Whole-buffer Terminal read surface: `termroomCaptureBuffer` returns the
+  scrollback and viewport rows with cursor position and screen type without
+  writing to the PTY, and a socket frame asks and answers the full grid, so a
+  reader that only sees rendered pixels can request what tmux's capture-pane
+  would return.
+- The activity page's back button returns along the path that got there and
+  falls back to home.
+
+### Fixed
+
+- Light-theme leaks: the vendor xterm viewport bed, the CTA glow and the
+  scrollbar shadow follow theme tokens now, measured per theme.
+- Compact copy mode keeps one composer row: the editor trigger steps aside
+  below 520px so the copy actions never resize the terminal viewport, and the
+  copy buttons ride the shared radius token.
+- The helper-key sheet carries Ctrl again at compact widths: the rail and the
+  sheet Ctrl share pressed state, and tapping Ctrl inside the sheet closes it.
+- Escape or a click on the body ends copy selection consistently.
+
+### Changed
+
+- Control radii settle on one 8px token, tool buttons carry the static border
+  until pressed or expanded, and the recent-command strip truncates with the
+  full command kept in its title.
+- The mobile header band fixes the brand row at 102px with a 56px floor
+  instead of chasing the measured row.
+- Terminal wording: 입력 잡기, 보내기 and 최근 명령 in Korean with English
+  parity, and the activity back button carries its label.
+
 ## [0.4.26] - 2026-12-19
 
 ### Added
