@@ -2793,3 +2793,113 @@ def test_real_terminal_mobile_touch_row_keeps_controls_and_reading(tmp_path: Pat
         app.state.terminals._run_tmux(
             "kill-session", "-t", workspace["tmux_session"], check=False,
         )
+
+
+@pytest.mark.skipif(
+    not (shutil.which("google-chrome") and shutil.which("tmux")),
+    reason="Real Chrome and isolated tmux required",
+)
+def test_real_terminal_capture_buffer_exposes_whole_grid_read(tmp_path: Path) -> None:
+    """A reader that only sees rendered pixels can ask for the whole grid.
+
+    The capture surface returns scrollback lines, cursor position and the
+    screen type without writing to the PTY, so an agent never has to infer
+    history from a screenshot of the viewport.
+    """
+    root = tmp_path / "projects"
+    project = root / "qa"
+    project.mkdir(parents=True)
+    settings = Settings.create(
+        root, state_dir=tmp_path / "state",
+        login_password="workflow-only-password",
+        access_token="workflow-only-token",
+    )
+    app = create_app(settings)
+    workspace = app.state.workspaces.open("qa")
+    first = app.state.terminals.ensure_workspace(workspace)[0]
+    core = start_isolated_core(app)
+    try:
+        with httpx.Client(base_url=core.base_url) as client:
+            login = client.post("/login", data={"password": "workflow-only-password"})
+            assert login.status_code == 303
+            cookie = client.cookies.get("termroom_session")
+            assert cookie
+        with open_chrome_page(tmp_path / "chrome-profile") as browser:
+            cdp = browser.cdp
+            js = browser.evaluate
+            cdp("Page.enable")
+            cdp("Page.bringToFront")
+            cdp("Runtime.enable")
+            cdp("Emulation.setDeviceMetricsOverride", {
+                "width": 1280, "height": 800,
+                "deviceScaleFactor": 1, "mobile": False,
+            })
+            assert cdp("Network.setCookie", {
+                "name": "termroom_session", "value": cookie,
+                "url": core.base_url + "/", "httpOnly": True,
+            })["success"]
+            url = f"{core.base_url}/w/{workspace['id']}/terminal?terminal={first['id']}"
+
+            def until(expression: str, stage: str, seconds: float = 12) -> Any:
+                deadline = time.monotonic() + seconds
+                last = None
+                while time.monotonic() < deadline:
+                    try:
+                        last = js(expression)
+                        if last:
+                            return last
+                    except AssertionError:
+                        pass
+                    time.sleep(0.08)
+                raise AssertionError(f"capture stage {stage}: last={last!r}")
+
+            def press_enter() -> None:
+                for kind in ("keyDown", "keyUp"):
+                    event = {
+                        "type": kind, "key": "Enter", "code": "Enter",
+                        "windowsVirtualKeyCode": 13,
+                    }
+                    if kind == "keyDown":
+                        event["text"] = "\r"
+                        event["unmodifiedText"] = "\r"
+                    cdp("Input.dispatchKeyEvent", event)
+
+            def pane_activity() -> Any:
+                # The idle heartbeat keeps touching the pane, so a write probe
+                # must key off the recorded activity, not the screen text.
+                return app.state.store.get_terminal(first["id"])["activity_at"]
+
+            cdp("Page.navigate", {"url": url})
+            until(
+                "document.querySelector('#terminal')?.dataset.terminalReady === 'true'",
+                "terminal ready",
+                seconds=15,
+            )
+            until("typeof document.querySelector('.terminal-host')"
+                  ".termroomCaptureBuffer === 'function'", "capture surface")
+            js("document.querySelector('.xterm-screen')"
+               ".dispatchEvent(new MouseEvent('mousedown', {bubbles: true}))")
+            cdp("Input.insertText", {"text": "seq 30"})
+            press_enter()
+            until(
+                "document.querySelector('.terminal-host').termroomCaptureBuffer()"
+                ".lines.some((line) => line.trim() === '30')",
+                "screen shows the run",
+            )
+            activity_before = pane_activity()
+            capture = js(
+                "document.querySelector('.terminal-host').termroomCaptureBuffer()"
+            )
+            assert capture["mode"] in ("normal", "alternate")
+            assert capture["rows"] == len(capture["lines"])
+            assert 0 <= capture["cursorY"] < capture["rows"]
+            assert capture["cursorX"] < capture["cols"]
+            joined = [line.strip() for line in capture["lines"]]
+            assert any("seq 30" in line for line in joined)
+            assert {"29", "30"} <= set(joined)
+            assert pane_activity() == activity_before, "capture wrote to the PTY"
+    finally:
+        core.close()
+        app.state.terminals._run_tmux(
+            "kill-session", "-t", workspace["tmux_session"], check=False,
+        )

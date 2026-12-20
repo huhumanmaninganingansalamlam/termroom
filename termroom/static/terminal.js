@@ -437,11 +437,13 @@
     updateInputControl();
     updateCommandComposer();
     for (const button of document.querySelectorAll(
-      "[data-terminal-key], [data-terminal-action], #ctrl-key, #paste-terminal, #focus-terminal",
+      "[data-terminal-key], [data-terminal-action], [data-terminal-ctrl], #paste-terminal, #focus-terminal",
     )) button.disabled = selecting;
     if (selecting) {
       ctrlArmed = false;
-      ctrlButton?.setAttribute("aria-pressed", "false");
+      ctrlButtons.forEach((button) => {
+        button.setAttribute("aria-pressed", "false");
+      });
       terminalTextarea?.blur();
     } else {
       term.clearSelection();
@@ -466,6 +468,28 @@
   host.termroomGetSelection = () => term.hasSelection() ? term.getSelection() : "";
   host.termroomGetVisibleText = () =>
     window.TermroomSelectionOwnership?.visibleTerminalText(term) || "";
+  // Whole-buffer read surface: scrollback plus viewport plus cursor and
+  // screen type, so a reader that only sees rendered pixels can still ask
+  // for what tmux's capture-pane would return.
+  host.termroomCaptureBuffer = () => {
+    const buf = term.buffer.active;
+    const top = buf.viewportY;
+    const last = top + term.rows - 1;
+    const lines = [];
+    for (let y = 0; y <= last; y += 1) {
+      lines.push(buf.getLine(y)?.translateToString(true) ?? "");
+    }
+    while (lines.length && lines[lines.length - 1] === "") lines.pop();
+    return {
+      mode: buf.type,
+      cursorX: buf.cursorX,
+      cursorY: top + buf.cursorY,
+      rows: term.rows,
+      cols: term.cols,
+      scrollback: Math.max(0, buf.length - (top + term.rows)),
+      lines,
+    };
+  };
   term.onSelectionChange?.(() => {
     host.dispatchEvent(new Event("termroom:terminal-selection-changed"));
   });
@@ -986,6 +1010,9 @@
           const control = JSON.parse(new TextDecoder().decode(event.data));
           if (control.kind === "terminal_control" || control.kind === "pane_mode") acceptInputControl(control);
           if (control.kind === "command_ack") acceptCommandDelivery(control);
+          if (control.kind === "capture_request") {
+            send({ kind: "capture", id: control.id, capture: host.termroomCaptureBuffer() });
+          }
           acceptPaneMode(control);
           // A current successful pane query supersedes the page-load SSH failure.
           // Transport open, arbitrary output, and unrelated errors are not recovery.
@@ -1224,7 +1251,7 @@
   };
 
   let ctrlArmed = false;
-  const ctrlButton = document.querySelector("#ctrl-key");
+  const ctrlButtons = [...document.querySelectorAll("[data-terminal-ctrl]")];
   const closeMoreKeys = ({ focus = true } = {}) => {
     if (moreKeys) {
       moreKeys.removeAttribute("open");
@@ -1235,10 +1262,15 @@
     }
     if (focus) term.focus();
   };
-  ctrlButton?.addEventListener("click", () => {
-    ctrlArmed = !ctrlArmed;
-    ctrlButton.setAttribute("aria-pressed", String(ctrlArmed));
-    term.focus();
+  ctrlButtons.forEach((button) => {
+    button.addEventListener("click", () => {
+      ctrlArmed = !ctrlArmed;
+      ctrlButtons.forEach((other) => {
+        other.setAttribute("aria-pressed", String(ctrlArmed));
+      });
+      if (button.closest(".more-keys-panel")) closeMoreKeys();
+      else term.focus();
+    });
   });
 
   document.querySelectorAll("[data-terminal-key], [data-terminal-action]").forEach((button) => {
@@ -1250,7 +1282,9 @@
       if (ctrlArmed) {
         if (!action) value = terminalCtrlValue(value);
         ctrlArmed = false;
-        ctrlButton?.setAttribute("aria-pressed", "false");
+        ctrlButtons.forEach((button) => {
+          button.setAttribute("aria-pressed", "false");
+        });
       }
       if (value) term.input(value, true);
       if (button.closest(".more-keys-panel")) {
@@ -1546,7 +1580,8 @@
     const button = document.createElement("button");
     button.type = "button";
     button.dataset.commandReuse = command;
-    button.textContent = command;
+    button.textContent = command.length > 24 ? command.slice(0, 24) + "…" : command;
+    button.title = command;
     bindCommandReuse(button);
     recent.querySelector(".recent-command-label").after(button);
     [...recent.querySelectorAll("[data-command-reuse]")].slice(5).forEach((item) => item.remove());

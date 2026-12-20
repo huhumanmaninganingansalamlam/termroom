@@ -2431,4 +2431,13 @@
       output.textContent = tr("js.diff_failed", { error });
     }
   });
+
+  // The activity page is reached by the bell from anywhere, so its back
+  // button returns along the path that got there and falls back to home.
+  document.querySelector("[data-activity-back]")?.addEventListener("click", (event) => {
+    if (history.length > 1) {
+      event.preventDefault();
+      history.back();
+    }
+  });
 })();

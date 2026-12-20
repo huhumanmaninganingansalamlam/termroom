@@ -32,6 +32,8 @@
   --yellow-muted: rgb(231 189 104 / 10%);
   --status-idle: #7d8794;
   --scrollbar-thumb: #515a67;
+  --vscode-scrollbar-shadow: #000;
+  --accent-glow: rgb(143 164 255 / 17%);
   --chrome-bg: rgb(33 40 48 / 94%);
   --chrome-bg-strong: rgb(33 40 48 / 97%);
   --floating-bg: rgb(38 44 54 / 96%);
@@ -62,8 +64,8 @@
   --nav-height: 60px;
   --shell-max: 1320px;
   --content-max: 1240px;
-  --radius: 9px;
-  --radius-sm: 7px;
+  --radius: 8px;
+  --radius-sm: 8px;
   --radius-lg: 16px;
   --shadow-card: 0 1px 2px rgb(5 8 12 / 22%), 0 14px 34px rgb(5 8 12 / 14%);
   --shadow-card-lift: 0 3px 6px rgb(5 8 12 / 24%), 0 20px 44px rgb(5 8 12 / 18%);
@@ -107,6 +109,8 @@
   --yellow-muted: rgb(134 95 8 / 9%);
   --status-idle: #74716b;
   --scrollbar-thumb: #9f9a90;
+  --vscode-scrollbar-shadow: rgb(96 90 79 / 55%);
+  --accent-glow: rgb(91 105 150 / 22%);
   --chrome-bg: rgb(227 224 216 / 94%);
   --chrome-bg-strong: rgb(227 224 216 / 97%);
   --floating-bg: rgb(242 239 232 / 96%);
@@ -439,7 +443,7 @@ body.path-picker-modal-open {
   gap: 12px;
   padding: 14px;
   border: 1px solid var(--border);
-  border-radius: 9px;
+  border-radius: var(--radius);
   background: var(--dialog-bg);
   box-shadow: var(--shadow-float);
   overflow-y: auto;
@@ -466,7 +470,7 @@ body.path-picker-modal-open {
   place-items: center;
   padding: 0;
   border: 1px solid var(--border-subtle);
-  border-radius: 7px;
+  border-radius: var(--radius-sm);
   background: transparent;
   color: var(--text-secondary);
   font-size: 1rem;
@@ -605,7 +609,7 @@ body.path-picker-modal-open {
   justify-content: center;
   padding: 0 10px;
   border: 1px solid var(--border);
-  border-radius: 7px;
+  border-radius: var(--radius-sm);
   background: var(--surface);
   color: var(--text-secondary);
   font-size: 0.7rem;
@@ -1100,7 +1104,7 @@ body:has(.remote-workspace-form .remote-folder-browser:not([hidden])) {
   margin: 0 0 10px;
   padding: 8px 10px 8px 14px;
   border: 1px solid color-mix(in srgb, var(--accent) 35%, transparent);
-  border-radius: 9px;
+  border-radius: var(--radius);
   background: var(--floating-bg);
   box-shadow: 0 10px 30px rgb(0 0 0 / 22%);
   backdrop-filter: blur(14px);
@@ -1393,7 +1397,7 @@ input,
 select,
 textarea {
   border-color: var(--border);
-  border-radius: 7px;
+  border-radius: var(--radius-sm);
   background: var(--surface);
 }
 
@@ -1572,7 +1576,7 @@ details:not([open]) > :not(summary) {
   margin: 0 auto 14px;
   padding: 11px 13px;
   border: 1px solid var(--border);
-  border-radius: 7px;
+  border-radius: var(--radius-sm);
   background: var(--surface);
   color: var(--text-secondary);
   font-size: 0.74rem;
@@ -1838,8 +1842,8 @@ details:not([open]) > :not(summary) {
   height: 32px;
   flex: none;
   place-items: center;
-  border: 1px solid transparent;
-  border-radius: 7px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
   color: var(--text-tertiary);
 }
 
@@ -1884,8 +1888,8 @@ details:not([open]) > :not(summary) {
   width: 34px;
   height: 34px;
   place-items: center;
-  border: 1px solid transparent;
-  border-radius: 7px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
   color: var(--text-tertiary);
   cursor: pointer;
 }
@@ -2076,6 +2080,25 @@ details:not([open]) > :not(summary) {
   margin-bottom: 22px;
 }
 
+.activity-back-button {
+  display: grid;
+  width: 40px;
+  height: 40px;
+  margin-bottom: 12px;
+  place-items: center;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--control-bg);
+  color: var(--text-secondary);
+  font-size: 1rem;
+}
+
+.activity-back-button:hover,
+.activity-back-button:focus-visible {
+  background: var(--surface-hover);
+  color: var(--text);
+}
+
 .activity-heading h1 {
   margin: 6px 0;
   font-size: clamp(1.7rem, 4vw, 2.3rem);
@@ -2183,7 +2206,7 @@ details:not([open]) > :not(summary) {
   min-height: 34px;
   padding: 6px 9px;
   border: 1px solid transparent;
-  border-radius: 7px;
+  border-radius: var(--radius-sm);
   background: var(--surface-hover);
   color: var(--text-secondary);
   font-size: 0.66rem;
@@ -2693,7 +2716,7 @@ details:not([open]) > :not(summary) {
 
   .workspace-brand-row {
     display: flex;
-    height: var(--topbar-height);
+    height: 102px;
     align-items: center;
     justify-content: space-between;
     padding: 0 8px;
@@ -2733,7 +2756,7 @@ details:not([open]) > :not(summary) {
 
   .workspace-project-row {
     display: grid;
-    height: 102px;
+    height: 56px;
     grid-template-columns: 40px minmax(0, 1fr);
     align-items: center;
     gap: 12px;
@@ -2935,7 +2958,7 @@ details:not([open]) > :not(summary) {
     height: 44px;
     place-items: center;
     border: 1px solid var(--border);
-    border-radius: 9px;
+    border-radius: var(--radius);
     color: var(--text-secondary);
   }
 
@@ -2984,7 +3007,7 @@ details:not([open]) > :not(summary) {
     min-height: 52px;
     place-content: center;
     gap: 4px;
-    border-radius: 9px;
+    border-radius: var(--radius);
     color: var(--text-tertiary);
     font-size: 0.7rem;
     text-align: center;
@@ -3136,11 +3159,19 @@ details:not([open]) > :not(summary) {
   justify-content: center;
   gap: 6px;
   padding: 0 9px;
-  border: 1px solid transparent;
-  border-radius: 8px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
   background: transparent;
   color: var(--text-tertiary);
   cursor: pointer;
+}
+
+.terminal-tool-button[aria-pressed="true"],
+.terminal-tool-button[aria-expanded="true"],
+.terminal-keycap[aria-expanded="true"] {
+  border-color: color-mix(in srgb, var(--accent) 45%, transparent);
+  background: var(--accent-muted);
+  color: var(--accent-hover);
 }
 
 .terminal-tool-button:hover,
@@ -3175,15 +3206,17 @@ details:not([open]) > :not(summary) {
 
 .terminal-new-button {
   border-color: color-mix(in srgb, var(--accent) 28%, transparent);
+  border-radius: var(--radius-sm);
   background: var(--accent-muted);
   color: var(--accent-hover);
+  box-shadow: 0 6px 16px var(--accent-glow);
 }
 
 .quiet-action {
   min-height: 30px;
   padding: 5px 9px;
   border: 1px solid transparent;
-  border-radius: 7px;
+  border-radius: var(--radius-sm);
   background: var(--surface-hover);
   color: var(--text-tertiary);
   font-size: 0.67rem;
@@ -3257,6 +3290,14 @@ details:not([open]) > :not(summary) {
   min-height: 44px;
 }
 
+/* Rail keys repeat inside the sheet on compact widths; one flush row. */
+.more-key-rail-dups {
+  display: grid;
+  grid-column: 1 / -1;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 6px;
+}
+
 .terminal-secondary-actions {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -3313,7 +3354,7 @@ details:not([open]) > :not(summary) {
   min-height: 40px;
   place-items: center;
   border: 1px solid var(--border);
-  border-radius: 7px;
+  border-radius: var(--radius-sm);
   background: var(--bg-elevated);
   color: var(--text-secondary);
   font-family: var(--font-mono);
@@ -3378,7 +3419,7 @@ details:not([open]) > :not(summary) {
   margin: 8px 12px 0;
   padding: 6px 9px;
   border: 1px solid var(--red-border);
-  border-radius: 7px;
+  border-radius: var(--radius-sm);
   background: var(--error-float-bg);
   color: var(--red);
   font-size: 0.68rem;
@@ -3398,6 +3439,13 @@ details:not([open]) > :not(summary) {
   background: var(--terminal-bg);
 }
 
+/* xterm ships the viewport at pure black; keep the scroll bed on the
+   theme's terminal background so light mode never shows black gutters
+   or a black scrollbar track around the rows. */
+.terminal-host .xterm .xterm-viewport {
+  background-color: var(--terminal-bg);
+}
+
 .terminal-input-help {
   position: absolute;
   z-index: 5;
@@ -3406,7 +3454,7 @@ details:not([open]) > :not(summary) {
   max-width: min(400px, calc(100% - 24px));
   padding: 6px 9px;
   border: 1px solid var(--border-strong);
-  border-radius: 7px;
+  border-radius: var(--radius-sm);
   background: var(--floating-bg);
   color: var(--text-secondary);
   font-size: 0.65rem;
@@ -3456,7 +3504,7 @@ details:not([open]) > :not(summary) {
   flex: none;
   padding: 0 10px;
   border: 1px solid var(--border);
-  border-radius: 8px;
+  border-radius: var(--radius);
   background: var(--control-bg);
   color: var(--text-secondary);
   font-family: var(--font-mono);
@@ -3539,13 +3587,14 @@ details:not([open]) > :not(summary) {
   }
 
   .terminal-command-trigger {
-    width: 44px;
+    width: auto;
     min-width: 44px;
-    padding: 0;
+    padding: 0 12px;
+    justify-self: stretch;
   }
 
   .terminal-command-trigger span {
-    display: none;
+    display: inline;
   }
 }
 
@@ -3556,12 +3605,14 @@ details:not([open]) > :not(summary) {
   align-items: center;
   justify-content: center;
   gap: 7px;
-  padding: 0 12px;
-  border-color: color-mix(in srgb, var(--accent) 22%, transparent);
+  padding: 0 14px;
+  border-color: color-mix(in srgb, var(--accent) 28%, transparent);
+  border-radius: var(--radius-sm);
   background: var(--accent-muted);
   color: var(--text-secondary);
   font-size: 0.7rem;
   font-weight: 650;
+  box-shadow: 0 6px 16px var(--accent-glow);
 }
 
 @media (max-width: 1023px) {
@@ -3765,10 +3816,12 @@ details:not([open]) > :not(summary) {
 .send-command {
   min-height: 0;
   padding: 0 10px;
+  border-radius: var(--radius-sm);
   background: var(--accent);
   color: var(--accent-contrast);
   font-size: 0.72rem;
   font-weight: 700;
+  box-shadow: 0 6px 16px var(--accent-glow);
 }
 
 .new-terminal-menu form,
@@ -4357,7 +4410,7 @@ details:not([open]) > :not(summary) {
 
 .notice {
   border-color: var(--border);
-  border-radius: 7px;
+  border-radius: var(--radius-sm);
   background: var(--surface);
 }
 
@@ -4374,6 +4427,32 @@ details:not([open]) > :not(summary) {
   .workspace-sidebar-footer,
   .workspace-nav-label {
     display: none;
+  }
+
+  .quick-keys .terminal-key-rail,
+  .workspace-mobile-actions .workspace-usage-menu {
+    display: none;
+  }
+}
+
+@media (min-width: 1024px) {
+  .more-key-rail-dup {
+    display: none;
+  }
+}
+
+@media (max-width: 1023px) {
+
+  .quick-keys {
+    grid-template-columns: auto minmax(0, 1fr);
+  }
+
+  .quick-keys .more-keys {
+    flex: none;
+  }
+
+  .quick-keys #open-command-editor {
+    justify-self: stretch;
   }
 
   .workspace-content {
@@ -4707,7 +4786,7 @@ details:not([open]) > :not(summary) {
   min-width: 0;
   overflow: hidden;
   border: 1px solid var(--border-subtle);
-  border-radius: 7px;
+  border-radius: var(--radius-sm);
   background: var(--surface);
 }
 
@@ -4949,7 +5028,7 @@ details:not([open]) > :not(summary) {
   gap: 6px;
   padding: 0 12px;
   border: 1px dashed var(--border);
-  border-radius: 7px;
+  border-radius: var(--radius-sm);
   background: transparent;
   color: var(--text-secondary);
   font-size: 0.65rem;
@@ -4994,7 +5073,7 @@ details:not([open]) > :not(summary) {
   gap: 4px;
   padding: 0 7px;
   border: 1px solid var(--border);
-  border-radius: 8px;
+  border-radius: var(--radius);
   background: var(--bg-elevated);
   color: var(--text-tertiary);
   font-family: var(--font-mono);
@@ -5187,7 +5266,7 @@ details:not([open]) > :not(summary) {
     place-content: center;
     gap: 4px;
     padding: 0 4px;
-    border-radius: 9px;
+    border-radius: var(--radius);
     font-size: 0.7rem;
     text-align: center;
   }
@@ -5309,7 +5388,7 @@ details:not([open]) > :not(summary) {
   align-items: center;
   padding: 0 11px;
   border: 1px solid transparent;
-  border-radius: 7px;
+  border-radius: var(--radius-sm);
   background: var(--surface-subtle);
   color: var(--text-tertiary);
   font-size: 0.72rem;
@@ -6017,7 +6096,7 @@ details:not([open]) > :not(summary) {
   margin: 0 0 14px;
   padding: 13px 14px;
   border: 1px solid color-mix(in srgb, var(--accent) 24%, transparent);
-  border-radius: 9px;
+  border-radius: var(--radius);
   background: color-mix(in srgb, var(--accent) 6%, transparent);
 }
 
@@ -6351,7 +6430,7 @@ details:not([open]) > :not(summary) {
 .terminal-upload-dest select {
   min-height: 34px;
   border: 1px solid var(--border);
-  border-radius: 7px;
+  border-radius: var(--radius-sm);
   background: var(--surface);
   color: var(--text);
 }
@@ -6411,7 +6490,7 @@ details:not([open]) > :not(summary) {
 
 .terminal-upload-results button {
   border: 1px solid var(--border);
-  border-radius: 7px;
+  border-radius: var(--radius-sm);
   background: var(--surface);
   color: var(--text-secondary);
   cursor: pointer;
@@ -6558,7 +6637,7 @@ details:not([open]) > :not(summary) {
   height: 30px;
   place-items: center;
   border: 1px solid var(--border);
-  border-radius: 7px;
+  border-radius: var(--radius-sm);
   color: var(--green);
   font-family: var(--font-mono);
   font-size: 0.64rem;
@@ -7149,7 +7228,7 @@ details:not([open]) > :not(summary) {
   padding: 12px 14px;
   overflow-x: auto;
   border: 1px solid var(--border);
-  border-radius: 7px;
+  border-radius: var(--radius-sm);
   background: var(--surface-subtle);
 }
 
@@ -7740,7 +7819,7 @@ details:not([open]) > :not(summary) {
   margin-top: 12px;
   padding: 14px;
   border: 1px solid var(--border-subtle);
-  border-radius: 9px;
+  border-radius: var(--radius);
   background: var(--subtle-fill);
 }
 
@@ -7766,7 +7845,7 @@ details:not([open]) > :not(summary) {
   padding: 10px;
   overflow: auto;
   border: 1px solid var(--border);
-  border-radius: 7px;
+  border-radius: var(--radius-sm);
   background: var(--terminal-bg);
   color: var(--text-secondary);
   font-size: 0.68rem;
@@ -7809,7 +7888,7 @@ details:not([open]) > :not(summary) {
   gap: 8px;
   padding: 13px;
   border: 1px solid color-mix(in srgb, var(--accent) 25%, transparent);
-  border-radius: 9px;
+  border-radius: var(--radius);
   background: color-mix(in srgb, var(--accent) 5%, transparent);
 }
 
@@ -8282,7 +8361,7 @@ details:not([open]) > :not(summary) {
 .remote-run-exclusions {
   margin-top: 10px;
   border: 1px solid var(--border);
-  border-radius: 7px;
+  border-radius: var(--radius-sm);
   background: var(--surface-subtle);
 }
 
@@ -8870,7 +8949,7 @@ details:not([open]) > :not(summary) {
 .terminal-files-drawer-preview-head [data-terminal-transfer-copy],
 .terminal-files-drawer-preview-head [data-terminal-transfer-insert] {
   border: 1px solid var(--border);
-  border-radius: 7px;
+  border-radius: var(--radius-sm);
   background: var(--surface);
   color: var(--text-secondary);
   cursor: pointer;
@@ -8930,7 +9009,7 @@ details:not([open]) > :not(summary) {
   height: 44px;
   flex: none;
   border: 1px solid var(--border);
-  border-radius: 7px;
+  border-radius: var(--radius-sm);
   background: var(--surface);
   color: var(--text);
   font-size: 1.35rem;

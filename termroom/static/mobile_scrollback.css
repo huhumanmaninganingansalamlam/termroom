@@ -226,7 +226,7 @@
   min-height: 40px;
   padding: 6px 10px;
   border: 1px solid var(--border-strong);
-  border-radius: 7px;
+  border-radius: var(--radius);
   background: var(--control-bg);
   color: var(--text);
   font-size: 0.72rem;
@@ -282,6 +282,12 @@
 
 @media (max-width: 520px) {
   .terminal-copy-mode-button .terminal-tool-label {
+    display: none;
+  }
+
+  /* Copy mode owns the whole composer band: the editor trigger steps aside
+     so the two copy actions keep one row and the surface never resizes. */
+  .terminal-copy-controls:not([hidden]) + .quick-keys .terminal-command-trigger {
     display: none;
   }
 

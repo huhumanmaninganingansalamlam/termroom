@@ -113,6 +113,7 @@
       const selecting = getSelectionMode() === selectionOwnership.COPY_XTERM;
       if (!terminalHost.contains(event.target) && !(selecting && (
         copyControls?.contains(event.target) || copyModeButton?.contains(event.target)
+        || event.target === document.body
       ))) return;
       const escape = selecting && event.key === "Escape"
         && !event.ctrlKey && !event.metaKey && !event.shiftKey;

@@ -337,7 +337,8 @@
     <div class="terminal-key-rail">
       <button class="terminal-keycap" type="button" data-terminal-key="\u001b">Esc</button>
       <button class="terminal-keycap" type="button" data-terminal-key="\t">Tab</button>
-      <button class="terminal-keycap" type="button" id="ctrl-key" aria-pressed="false">Ctrl</button>
+      <button class="terminal-keycap" type="button"
+              data-terminal-ctrl aria-pressed="false">Ctrl</button>
       <button class="terminal-keycap terminal-keycap-symbol" type="button" data-terminal-action="arrow-up">↑</button>
       <button class="terminal-keycap terminal-keycap-symbol" type="button" data-terminal-action="arrow-down">↓</button>
       <button class="terminal-keycap" type="button" data-terminal-key="\u0003">C-c</button>
@@ -371,6 +372,13 @@
           <button type="button" data-terminal-key="\u001b[6~" title="PageDown">{{ t('terminal.history.next') }}</button>
           <button type="button" data-terminal-key="\u001b[1;5H" title="Ctrl+Home">{{ t('terminal.history.first') }}</button>
           <button type="button" data-terminal-key="\u001b[1;5F" title="Ctrl+End">{{ t('terminal.history.latest') }}</button>
+          <div class="more-key-rail-dups">
+            <button type="button" class="more-key-rail-dup" data-terminal-key="\u001b">Esc</button>
+            <button type="button" class="more-key-rail-dup" id="ctrl-key" data-terminal-ctrl aria-pressed="false">Ctrl</button>
+            <button type="button" class="more-key-rail-dup" data-terminal-key="\u0003">C-c</button>
+            <button type="button" class="more-key-rail-dup" data-terminal-action="arrow-up">↑</button>
+            <button type="button" class="more-key-rail-dup" data-terminal-action="arrow-down">↓</button>
+          </div>
         </div>
         <div class="terminal-secondary-actions">
           <button type="button" id="focus-terminal">{{ t('terminal.keyboard') }}</button>
@@ -416,7 +424,9 @@
          aria-label="{{ t('terminal.recent_commands_aria') }}"{% if not commands %} hidden{% endif %}>
       <span class="recent-command-label">{{ t('terminal.recent_commands') }}</span>
       {% for command in commands[:5] %}
-      <button type="button" data-command-reuse="{{ command }}">{{ command }}</button>
+      <button type="button"
+              data-command-reuse="{{ command }}"
+              title="{{ command }}">{{ command[:24] }}{{ '…' if command|length > 24 }}</button>
       {% endfor %}
       <form method="post" action="/w/{{ workspace.id }}/commands/clear" class="recent-command-clear-form">
         <input type="hidden" name="_csrf" value="{{ csrf_token }}">
